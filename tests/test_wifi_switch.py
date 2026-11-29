@@ -1,0 +1,40 @@
+import importlib.util
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+from backend import wifi_control
+
+spec = importlib.util.spec_from_file_location('wifi_worker',Path(__file__).resolve().parents[1]/'scripts/wifi_switch_worker.py')
+w = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(w)
+
+
+class WifiSwitchTests(unittest.TestCase):
+    def test_fixed_bands(self):
+        self.assertEqual(w.band_for(2437),'2.4')
+        self.assertEqual(w.band_for(5520),'5')
+        self.assertIsNone(w.band_for(6100))
+        with self.assertRaises(ValueError):
+            wifi_control.request('5; reboot')
+
+    def test_recovery_assignments_only(self):
+        old = 'PRIMARY="LightningFibre_F360_5GHz"\nBACKUP="LightningFibre_F360_2.4GHz"\nother command\n'
+        self.assertEqual(w.recovery_text(old,'2.4'),
+                         'PRIMARY="LightningFibre_F360_2.4GHz"\nBACKUP="LightningFibre_F360_5GHz"\nother command\n')
+        with self.assertRaises(RuntimeError):
+            w.recovery_text('PRIMARY="unknown"\n','5')
+
+    def test_retry_does_not_interrupt_preferred(self):
+        with patch.object(w,'preferred',return_value='5'), patch.object(w,'profile',return_value='fallback'), patch.object(w,'active_uuid',return_value='preferred'):
+            self.assertIsNone(w.retry_target())
+
+    def test_retry_requires_visible_network(self):
+        with patch.object(w,'preferred',return_value='5'), patch.object(w,'profile',return_value='fallback'), patch.object(w,'active_uuid',return_value='fallback'), patch.object(w,'actual_band',return_value='2.4'), patch.object(w,'target_visible',return_value=False):
+            self.assertIsNone(w.retry_target())
+
+    def test_failed_verification_restores_previous(self):
+        with patch.object(w,'profile',side_effect=lambda target:target), patch.object(w,'active_uuid',return_value='2.4'), patch.object(w,'prop',return_value=''), patch.object(w,'recovery_plan',return_value=(False,None,None,None)), patch.object(w,'modify') as modify, patch.object(w,'activate') as activate, patch.object(w,'verified',return_value=False), patch.object(w,'status') as status, patch.object(w,'atomic') as atomic:
+            w.switch('5')
+            self.assertEqual([call.args[0] for call in activate.call_args_list],['5','2.4'])
+            self.assertEqual(status.call_args.args[0],'reverted')
+            atomic.assert_not_called()

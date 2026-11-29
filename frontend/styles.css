@@ -440,3 +440,5 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 #networkHistory{max-height:330px;overflow:auto;margin:8px 0;font-size:11px}
 .network-event{display:grid;gap:2px;border-bottom:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
 .network-event span{color:var(--muted)}
+
+.settings-network-section{margin:0 0 16px;min-width:0}.settings-network-section h2{font-size:15px;margin:0 0 8px}.network-switch-buttons{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.network-setup{display:block;white-space:normal;overflow-wrap:anywhere;font-size:11px}.network-panel #wifiControl{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}

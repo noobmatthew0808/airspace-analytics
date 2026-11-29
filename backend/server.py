@@ -21,7 +21,7 @@ import sys
 import time
 import traceback
 
-from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status
+from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control
 
 BASE = Path(__file__).resolve().parents[1]
 STATIC = BASE / 'frontend'
@@ -141,7 +141,7 @@ class App(BaseHTTPRequestHandler):
                     return self.send_json({'error':'ACARS is only available on your trusted network'},403)
             except ValueError:
                 return self.send_json({'error':'Invalid client address'},403)
-        if path=='/api/monitoring/network': return self.send_json(network_status.snapshot())
+        if path=='/api/monitoring/network': return self.send_json({**network_status.snapshot(),'control':wifi_control.snapshot()})
         if path=='/api/tracker': return self.send_json(tracker.snapshot())
         if path=='/api/tracker/settings': return self.send_json(tracker.settings())
         if path=='/api/acars/settings': return self.send_json(acars.settings())
@@ -313,8 +313,39 @@ class App(BaseHTTPRequestHandler):
         payload=json.loads(self.rfile.read(length))
         return self.send_json(flights_log.mutate(payload))
 
+    def wifi_post(self):
+        host=self.headers.get('Host','')
+        origin=self.headers.get('Origin','')
+        if origin not in ('http://'+host,'https://'+host) or self.headers.get('Sec-Fetch-Site','') not in ('','same-origin') or self.headers.get('X-Airspace-Wifi')!='1':
+            return self.send_json({'error':'Cross-origin Wi-Fi request blocked'},403)
+        try:
+            remote=ipaddress.ip_address(self.client_address[0])
+            hostname=urlsplit('http://'+host).hostname
+            ranges=('127.0.0.0/8','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10','::1/128','fc00::/7')
+            if not any(remote in ipaddress.ip_network(p) for p in ranges):
+                raise ValueError()
+            if hostname!='localhost':
+                address=ipaddress.ip_address(hostname)
+                if not any(address in ipaddress.ip_network(p) for p in ranges):
+                    raise ValueError()
+        except (ValueError,TypeError):
+            return self.send_json({'error':'Use the local or Tailscale IP address for Wi-Fi switching'},403)
+        if self.headers.get('Content-Type','').split(';')[0]!='application/json':
+            return self.send_json({'error':'Expected JSON'},415)
+        length=int(self.headers.get('Content-Length','0'))
+        if not 1<=length<=256:
+            raise ValueError('Invalid Wi-Fi request size')
+        payload=json.loads(self.rfile.read(length))
+        if not isinstance(payload,dict) or payload.get('band') not in ('2.4','5'):
+            raise ValueError('Choose 2.4 or 5 GHz')
+        try:
+            return self.send_json(wifi_control.request(payload['band']),202)
+        except (OSError,RuntimeError) as exc:
+            return self.send_json({'error':str(exc) if isinstance(exc,RuntimeError) else 'Wi-Fi helper unavailable. Complete the one-time setup.'},503)
+
     def _post(self):
         path, _=self.get_query()
+        if path=='/api/monitoring/wifi': return self.wifi_post()
         if path.startswith('/api/flights/'):
             return self.flights_post(path)
         if path=='/api/preferences' or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
