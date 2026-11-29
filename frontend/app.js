@@ -569,7 +569,7 @@ function renderWifiControl(target,control){
   target.innerHTML='<p class="muted tiny">Wi-Fi switching requires one-time Ubuntu setup. Monitoring works without it.</p><code class="network-setup">cd "$(systemctl show airspace-analytics.service -p WorkingDirectory --value)" &amp;&amp; sudo bash scripts/install-wifi-switch.sh</code>';
   return;
  }
- const last=control.last, busy=last?.state==='switching'&&Date.now()/1000-last.at<240;
+ const last=control.last, busy=last?.state==='switching'&&Date.now()/1000-last.at<360;
  target.innerHTML='<div class="network-heading"><strong>Preferred Wi-Fi</strong><span>'+esc(control.preferred?control.preferred+' GHz':'Unknown')+'</span></div><div class="network-switch-buttons"><button type="button" class="btn small" data-band="2.4" '+(busy?'disabled':'')+'>Switch to 2.4 GHz</button><button type="button" class="btn small" data-band="5" '+(busy?'disabled':'')+'>Switch to 5 GHz</button></div><p class="muted tiny">Retries the preferred band every 30 minutes if visible and the fallback is working. Switching may briefly disconnect the receiver.</p><div class="tiny" role="status">'+esc(last?.message||'Ready to switch.')+'</div>';
  target.querySelectorAll('[data-band]').forEach(b=>b.onclick=async()=>{
   if(!confirm('Switch to '+b.dataset.band+' GHz? The site may temporarily disconnect. The helper will try to restore the previous profile if the switch fails.'))return;
