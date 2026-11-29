@@ -53,7 +53,7 @@ cat > /etc/systemd/system/airspace-wifi-retry.timer <<'EOF'
 [Unit]
 Description=Check preferred Wi-Fi band every 30 minutes
 [Timer]
-OnBootSec=30min
+OnActiveSec=30min
 OnUnitActiveSec=30min
 AccuracySec=1min
 [Install]

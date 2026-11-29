@@ -170,9 +170,9 @@ def switch(target):
             saved[u] = {f:prop(u,f) for f in ('802-11-wireless.band','802-11-wireless.channel','connection.autoconnect-priority','connection.autoconnect')}
         running,original,new_recovery,mode = recovery_plan(target)
         if running:
+            stopped = True
             if cmd('/usr/bin/systemctl','stop',UNIT,timeout=20).returncode:
                 raise RuntimeError('Could not pause existing recovery service')
-            stopped = True
         attempted = True
         modify(uuid,'802-11-wireless.band',BANDS[target],'802-11-wireless.channel','0')
         if not verified(uuid,target):

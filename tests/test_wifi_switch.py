@@ -38,3 +38,10 @@ class WifiSwitchTests(unittest.TestCase):
             self.assertEqual([call.args[0] for call in activate.call_args_list],['5','2.4'])
             self.assertEqual(status.call_args.args[0],'reverted')
             atomic.assert_not_called()
+
+    def test_network_panel_only_in_settings(self):
+        app = (Path(__file__).resolve().parents[1]/'frontend/app.js').read_text()
+        home = app.split('async function renderHome(){',1)[1].split('function queryArgs',1)[0]
+        settings = app.split('async function renderSettings(){',1)[1]
+        self.assertNotIn('networkStatusMarkup()',home)
+        self.assertIn("title('','Settings')+networkStatusMarkup()",settings)
