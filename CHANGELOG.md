@@ -1,3 +1,7 @@
+# v1.10.49 — Launcher network status
+
+- Show actual Wi-Fi band, SSID, signal, frequency/channel, IPv4 address, and independent router/public ping reachability on the launcher. Persist bounded observed connection history locally even without internet; refresh every ten seconds. No network changes, feeder restarts or changes to existing aviation data.
+
 # v1.10.48 — Personal Flight Tracker
 
 - Replace standalone ACARS navigation with a responsive Flight Tracker. Add dated journeys, opt-in suggestions from upcoming Flights log entries, per-trip notifications, assignment timeline, aircraft information, METARs and embedded existing ACARS sessions.
