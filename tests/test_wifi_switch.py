@@ -33,11 +33,44 @@ class WifiSwitchTests(unittest.TestCase):
             self.assertIsNone(w.retry_target())
 
     def test_failed_verification_restores_previous(self):
-        with patch.object(w,'profile',side_effect=lambda target:target), patch.object(w,'active_uuid',return_value='2.4'), patch.object(w,'prop',return_value=''), patch.object(w,'recovery_plan',return_value=(False,None,None,None)), patch.object(w,'modify') as modify, patch.object(w,'activate') as activate, patch.object(w,'verified',return_value=False), patch.object(w,'status') as status, patch.object(w,'atomic') as atomic:
+        with patch.object(w,'profile',side_effect=lambda target:target), patch.object(w,'active_uuid',return_value='2.4'), patch.object(w,'prop',return_value=''), patch.object(w,'recovery_plan',return_value=(False,None,None,None)), patch.object(w,'modify') as modify, patch.object(w,'activate') as activate, patch.object(w,'verified',return_value=False), patch.object(w,'wait_verified',side_effect=[False,True]), patch.object(w,'status') as status, patch.object(w,'atomic') as atomic:
             w.switch('5')
             self.assertEqual([call.args[0] for call in activate.call_args_list],['5','2.4'])
             self.assertEqual(status.call_args.args[0],'reverted')
             atomic.assert_not_called()
+            modify.assert_not_called()
+
+    def test_direct_activation_without_wireless_profile_changes(self):
+        def prop(uuid, field):
+            return 'yes' if field == 'connection.autoconnect' else ('100' if uuid == '5' else '50')
+        with patch.object(w,'profile',side_effect=lambda band:band), patch.object(w,'active_uuid',return_value='2.4'), patch.object(w,'prop',side_effect=prop), patch.object(w,'recovery_plan',return_value=(False,None,None,None)), patch.object(w,'modify') as modify, patch.object(w,'activate') as activate, patch.object(w,'wait_verified',return_value=True), patch.object(w,'status') as status, patch.object(w,'atomic'):
+            w.switch('5')
+            activate.assert_called_once_with('5')
+            modify.assert_not_called()
+            self.assertEqual(status.call_args.args[0],'success')
+
+    def test_wait_for_dhcp_and_routing(self):
+        with patch.object(w,'verified',side_effect=[False,False,True]), patch.object(w.time,'sleep') as sleep:
+            self.assertTrue(w.wait_verified('5','5'))
+            self.assertEqual(sleep.call_count,2)
+
+    def test_networkmanager_error_is_preserved(self):
+        from subprocess import CompletedProcess
+        with patch.object(w,'cmd',return_value=CompletedProcess([],10,'','Error: activation failed: IP configuration could not be reserved')), patch('sys.stderr'):
+            with self.assertRaisesRegex(RuntimeError,'IP configuration could not be reserved'):
+                w.activate('5')
+
+    def test_activation_allows_dhcp_timeout(self):
+        with patch.object(w,'nm') as nm:
+            w.activate('5')
+            nm.assert_called_once_with('--wait','60','connection','up','uuid','5','ifname',w.IFACE,timeout=65)
+
+    def test_healthy_fallback_is_not_reactivated(self):
+        with patch.object(w,'profile',side_effect=lambda band:band), patch.object(w,'active_uuid',return_value='2.4'), patch.object(w,'prop',return_value='yes'), patch.object(w,'recovery_plan',return_value=(False,None,None,None)), patch.object(w,'modify') as modify, patch.object(w,'activate',side_effect=RuntimeError('activation failed')) as activate, patch.object(w,'verified',return_value=True), patch.object(w,'status') as status:
+            w.switch('5')
+            activate.assert_called_once_with('5')
+            modify.assert_not_called()
+            self.assertEqual(status.call_args.args[0],'reverted')
 
     def test_network_panel_only_in_settings(self):
         app = (Path(__file__).resolve().parents[1]/'frontend/app.js').read_text()

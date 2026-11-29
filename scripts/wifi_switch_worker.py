@@ -12,7 +12,6 @@ from pathlib import Path
 
 IFACE = 'wlp2s0'
 NAMES = {'2.4':'LightningFibre_F360_2.4GHz', '5':'LightningFibre_F360_5GHz'}
-BANDS = {'2.4':'bg', '5':'a'}
 RECOVERY = Path('/usr/local/sbin/wifi-recovery.sh')
 UNIT = 'wifi-recovery.service'
 RUN = Path('/run/airspace-wifi')
@@ -28,7 +27,11 @@ def cmd(*args, timeout=5):
 def nm(*args, timeout=5):
     r = cmd('/usr/bin/nmcli', *args, timeout=timeout)
     if r.returncode:
-        raise RuntimeError('NetworkManager command failed')
+        # Only fixed commands and non-secret properties are used by this helper.
+        detail = ' '.join((r.stderr or r.stdout or 'No error detail').split())[:350]
+        message = 'nmcli '+ ' '.join(args) + ': ' + detail
+        print(message, file=sys.stderr, flush=True)
+        raise RuntimeError(message)
     return r.stdout.strip()
 
 
@@ -77,7 +80,7 @@ def modify(uuid, *args):
 
 
 def activate(uuid):
-    nm('--wait','25','connection','up','uuid',uuid,'ifname',IFACE,timeout=29)
+    nm('--wait','60','connection','up','uuid',uuid,'ifname',IFACE,timeout=65)
 
 
 def active_uuid():
@@ -116,6 +119,16 @@ def verified(uuid,target):
         return False
     ip = nm('-g','IP4.ADDRESS','device','show',IFACE)
     return bool(ip and ip != '--' and internet())
+
+
+def wait_verified(uuid, target):
+    """Allow DHCP, AP information and routing to settle after activation."""
+    for attempt in range(3):
+        if verified(uuid, target):
+            return True
+        if attempt < 2:
+            time.sleep(2)
+    return False
 
 
 def recovery_text(original, target):
@@ -157,7 +170,8 @@ def switch(target):
     original = None
     changed_recovery = False
     stopped = False
-    attempted = False
+    activation_attempted = False
+    priority_attempted = []
     success = False
     result = 'failed'
     message = 'Switch not attempted; existing connection retained.'
@@ -167,20 +181,24 @@ def switch(target):
         if previous not in (uuid,other_uuid):
             raise RuntimeError('Current connection is not one of the two saved Wi-Fi profiles')
         for u in (uuid,other_uuid):
-            saved[u] = {f:prop(u,f) for f in ('802-11-wireless.band','802-11-wireless.channel','connection.autoconnect-priority','connection.autoconnect')}
+            saved[u] = {f:prop(u,f) for f in ('connection.autoconnect-priority','connection.autoconnect')}
         running,original,new_recovery,mode = recovery_plan(target)
         if running:
             stopped = True
             if cmd('/usr/bin/systemctl','stop',UNIT,timeout=20).returncode:
                 raise RuntimeError('Could not pause existing recovery service')
-        attempted = True
-        modify(uuid,'802-11-wireless.band',BANDS[target],'802-11-wireless.channel','0')
-        if not verified(uuid,target):
+        # Activate the existing saved profile just as the desktop does.
+        # Never rewrite its wireless band, channel, security or IP settings.
+        if previous != uuid or not verified(uuid,target):
+            activation_attempted = True
             activate(uuid)
-        if not verified(uuid,target):
-            raise RuntimeError('Requested band or internet connectivity not verified')
-        modify(uuid,'connection.autoconnect','yes','connection.autoconnect-priority','100')
-        modify(other_uuid,'connection.autoconnect','yes','connection.autoconnect-priority','50')
+            if not wait_verified(uuid,target):
+                raise RuntimeError('Requested band or IPv4 internet connectivity not verified')
+        for u, priority in ((uuid,'100'),(other_uuid,'50')):
+            desired = {'connection.autoconnect':'yes','connection.autoconnect-priority':priority}
+            if any(saved[u][key] != value for key,value in desired.items()):
+                priority_attempted.append(u)
+                modify(u,*[part for key,val in desired.items() for part in (key,val)])
         if new_recovery is not None and new_recovery != original:
             atomic(RECOVERY,new_recovery,mode)
             changed_recovery = True
@@ -189,10 +207,12 @@ def switch(target):
         result = 'success'
         message = 'Connected to '+target+' GHz; internet ping verified. Preference saved.'
     except (OSError,RuntimeError,subprocess.SubprocessError) as exc:
-        message = str(exc) if isinstance(exc,RuntimeError) else 'Wi-Fi operation timed out or failed'
-        if attempted:
+        message = str(exc) if isinstance(exc,RuntimeError) else 'Wi-Fi operation timed out or failed: '+str(exc)[:350]
+        print(message,file=sys.stderr,flush=True)
+        if activation_attempted or priority_attempted or changed_recovery:
             restored = True
-            for u,values in saved.items():
+            for u in priority_attempted:
+                values = saved[u]
                 try:
                     modify(u,*[part for key,val in values.items() for part in (key,val)])
                 except Exception:
@@ -203,9 +223,17 @@ def switch(target):
                 except Exception:
                     restored = False
             try:
-                activate(previous)
-                restored = restored and active_uuid() == previous
-            except Exception:
+                previous_band = target if previous == uuid else other
+                # Avoid interrupting a healthy fallback unnecessarily.
+                if not verified(previous,previous_band):
+                    if activation_attempted:
+                        activate(previous)
+                    connection_restored = wait_verified(previous,previous_band)
+                else:
+                    connection_restored = True
+                restored = restored and connection_restored
+            except Exception as rollback_error:
+                print('Wi-Fi rollback: '+str(rollback_error),file=sys.stderr,flush=True)
                 restored = False
             result = 'reverted' if restored else 'rollback_failed'
             message += '; previous Wi-Fi profile restored.' if restored else '; rollback could not be verified. Check laptop locally.'

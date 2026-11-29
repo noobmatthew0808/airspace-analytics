@@ -1,3 +1,7 @@
+# v1.10.51 — Correct Wi-Fi profile activation
+
+- Activate the existing saved Wi-Fi profiles directly without changing their wireless band/channel settings. Allow 60 seconds for NetworkManager activation and retry verification while DHCP/routing settle. Preserve exact command errors and avoid reconnecting a healthy fallback unnecessarily. Verify rollback band and IPv4 reachability. Keep the fixed privileged helper and existing recovery logic; reinstall the helper locally after updating.
+
 # v1.10.50 — Wi-Fi controls in Settings
 
 - Move Network Status and connection history from the launcher to the top of Settings. Add optional fixed 2.4/5 GHz switching via a separately root-installed private socket, verification, rollback, and preferred-band retries at 30-minute intervals. No privileges granted to the web process. Existing recovery profile assignments and NetworkManager priorities are updated only after a successful switch. One-time local installation is required; actual connection changes require live Ubuntu verification.

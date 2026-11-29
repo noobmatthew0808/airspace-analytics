@@ -46,7 +46,7 @@ After=NetworkManager.service
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/python3 -I /usr/local/lib/airspace-wifi/switch.py --retry
-TimeoutStartSec=240
+TimeoutStartSec=360
 PrivateTmp=true
 EOF
 cat > /etc/systemd/system/airspace-wifi-retry.timer <<'EOF'
