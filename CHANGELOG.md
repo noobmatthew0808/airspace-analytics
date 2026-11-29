@@ -1,3 +1,7 @@
+# v1.10.50 — Wi-Fi controls in Settings
+
+- Move Network Status and connection history from the launcher to the top of Settings. Add optional fixed 2.4/5 GHz switching via a separately root-installed private socket, verification, rollback, and preferred-band retries at 30-minute intervals. No privileges granted to the web process. Existing recovery profile assignments and NetworkManager priorities are updated only after a successful switch. One-time local installation is required; actual connection changes require live Ubuntu verification.
+
 # v1.10.49 — Launcher network status
 
 - Show actual Wi-Fi band, SSID, signal, frequency/channel, IPv4 address, and independent router/public ping reachability on the launcher. Persist bounded observed connection history locally even without internet; refresh every ten seconds. No network changes, feeder restarts or changes to existing aviation data.

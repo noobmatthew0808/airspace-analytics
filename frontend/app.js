@@ -558,11 +558,31 @@ function hrefFor(link){const host=location.hostname;const proto=location.protoco
 }
 
 function networkStatusMarkup(){
- return '<section class="launcher-section"><h2>Network Status</h2><div class="network-panel"><div id="networkCurrent" aria-live="polite">Checking server Wi-Fi…</div><details class="network-history"><summary>Connection history</summary><div id="networkHistory">Waiting for readings…</div><small>Observed intervals only, from installation onwards. Gaps are not measured outages.</small></details></div></section>';
+ return '<section class="settings-network-section"><h2>Network Status</h2><div class="network-panel"><div id="networkCurrent" aria-live="polite">Checking server Wi-Fi…</div><div id="wifiControl"><p class="muted tiny">Checking Wi-Fi switching availability…</p></div><details class="network-history"><summary>Connection history</summary><div id="networkHistory">Waiting for readings…</div><small>Observed intervals only, from installation onwards. Gaps are not measured outages.</small></details></div></section>';
 }
 function networkProbeLabel(value){return ({reachable:'Reachable',no_reply:'No reply',unknown:'Unknown'})[value]||'Unknown'}
 function networkWifiLabel(value){return ({connected:'Connected',disconnected:'Disconnected',connecting:'Connecting',unknown:'Unknown'})[value]||'Unknown'}
 function networkDuration(seconds){return seconds<60?seconds+'s':Math.floor(seconds/60)+'m '+seconds%60+'s'}
+function renderWifiControl(target,control){
+ if(!target||target.dataset.busy==='1')return;
+ if(!control?.enabled){
+  target.innerHTML='<p class="muted tiny">Wi-Fi switching requires one-time Ubuntu setup. Monitoring works without it.</p><code class="network-setup">cd "$(systemctl show airspace-analytics.service -p WorkingDirectory --value)" &amp;&amp; sudo bash scripts/install-wifi-switch.sh</code>';
+  return;
+ }
+ const last=control.last, busy=last?.state==='switching'&&Date.now()/1000-last.at<240;
+ target.innerHTML='<div class="network-heading"><strong>Preferred Wi-Fi</strong><span>'+esc(control.preferred?control.preferred+' GHz':'Unknown')+'</span></div><div class="network-switch-buttons"><button type="button" class="btn small" data-band="2.4" '+(busy?'disabled':'')+'>Switch to 2.4 GHz</button><button type="button" class="btn small" data-band="5" '+(busy?'disabled':'')+'>Switch to 5 GHz</button></div><p class="muted tiny">Retries the preferred band every 30 minutes if visible and the fallback is working. Switching may briefly disconnect the receiver.</p><div class="tiny" role="status">'+esc(last?.message||'Ready to switch.')+'</div>';
+ target.querySelectorAll('[data-band]').forEach(b=>b.onclick=async()=>{
+  if(!confirm('Switch to '+b.dataset.band+' GHz? The site may temporarily disconnect. The helper will try to restore the previous profile if the switch fails.'))return;
+  target.dataset.busy='1';target.querySelectorAll('button').forEach(x=>x.disabled=true);
+  target.querySelector('[role=status]').textContent='Requesting switch…';
+  try{
+   const response=await fetch('/api/monitoring/wifi',{method:'POST',headers:{'Content-Type':'application/json','X-Airspace-Wifi':'1'},body:JSON.stringify({band:b.dataset.band})});
+   const data=await response.json();if(!response.ok)throw Error(data.error||'Switch rejected');
+   target.querySelector('[role=status]').textContent='Switch accepted. Reconnecting…';
+  }catch(e){target.querySelector('[role=status]').textContent='Switch status: '+e.message+' — check again after reconnecting.'}
+  finally{setTimeout(()=>{delete target.dataset.busy},4000)}
+ });
+}
 async function refreshNetworkStatus(target){
  if(!target?.isConnected)return;
  const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),5000);
@@ -576,6 +596,7 @@ async function refreshNetworkStatus(target){
    const items=[['Wi-Fi network',r.ssid],['Frequency band',r.band],['Frequency / channel',r.frequency_mhz==null?null:r.frequency_mhz+' MHz'+(r.channel==null?'':' · Ch '+r.channel)],['Signal strength',r.signal_dbm==null?(r.signal_percent==null?null:r.signal_percent+'%'):r.signal_dbm+' dBm'],['Local IP',r.ip],['Router',networkProbeLabel(r.gateway_status)],['Internet probe',networkProbeLabel(r.internet)]];
    target.innerHTML='<div class="network-heading"><strong>'+esc(networkWifiLabel(r.wifi))+'</strong><span class="chip '+(r.wifi==='connected'?'aqua':r.wifi==='disconnected'?'red':'warn')+'">'+esc(r.band||'Band unknown')+'</span></div><dl class="network-grid">'+items.map(([key,value])=>'<div><dt>'+esc(key)+'</dt><dd>'+esc(value??'—')+'</dd></div>').join('')+'</dl><small>Last checked '+esc(when(r.at,{second:'2-digit'}))+' · Ping results, not proof of ISP failure.</small>';
   }
+  renderWifiControl(target.parentElement.querySelector('#wifiControl'),d.control);
   const history=target.parentElement.querySelector('#networkHistory');
   if(history)history.innerHTML=(d.history||[]).map(h=>'<div class="network-event"><strong>'+esc(networkWifiLabel(h.wifi))+' · '+esc(h.band||'Band unknown')+'</strong><span>'+esc(h.ssid||'No SSID')+' · Internet: '+esc(networkProbeLabel(h.internet))+' · Router: '+esc(networkProbeLabel(h.gateway_status))+'</span><small>'+esc(when(h.started_at,{second:'2-digit'}))+' · observed '+esc(networkDuration(Math.max(0,h.last_seen-h.started_at)))+'</small></div>').join('')||'No history recorded yet.';
  }catch{if(target.isConnected)target.textContent='Server unreachable or network status unavailable.'}
@@ -585,11 +606,9 @@ async function refreshNetworkStatus(target){
 async function renderHome(){
  const configured=getLinks();
  $('#page').innerHTML=`<div class="launcher-screen"><header class="launcher-header"><div class="launcher-brand"><span class="launcher-brand-icon">${icon('radar',23)}</span><div><h1>Airspace</h1><span>Your receiver tools</span></div></div><a class="launcher-settings" href="/analytics#settings" title="Manage links" aria-label="Settings">${icon('settings',19)}</a></header>
- ${networkStatusMarkup()}
  ${launcherGroup('View Stats',configured.filter(x=>x.group!=='feeders'),true)}
  ${launcherGroup('Feeder Website Status',configured.filter(x=>x.group==='feeders'))}
  <footer class="launcher-footer"><span><i class="dot" id="launcherDot"></i><span id="launcherStatus">Checking Aerodrome</span></span><a href="/analytics#settings">Manage shortcuts</a></footer></div>`;
- refreshNetworkStatus($('#networkCurrent'));
  // Inline image onerror attributes are blocked by the CSP. Detect
  // genuine image loads so failed favicon requests retain the initials.
  $$('.launcher-link-icon img').forEach(image=>{
@@ -1334,7 +1353,7 @@ async function refreshHealthchecks(force=false){
 }
 
 async function renderSettings(){const rid=++renderId;
- $('#page').innerHTML=title('','Settings')+
+ $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+
  `<div class="panel"><div id="sharedSettingsFeedback" role="status" class="muted tiny">${sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):''}</div>
  <div class="settings-group api-settings-group"><div><h3>APIs</h3><p>Aircraft positions, flight status and datalink messages</p></div><div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div></div>
  ${settingsRow('Launcher links','',`<details class="foldout" id="launcherEditor" ${launcherEditorExpanded?'open':''}><summary>Manage launcher links</summary>${settingsLinks()}</details>`)}
@@ -1343,6 +1362,7 @@ async function renderSettings(){const rid=++renderId;
  ${settingsRow('Server monitoring','',monitoringBox())}
   ${settingsRow('Aerodrome database','',`<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">${loading()}</a>`)}
  </div>`;
+ refreshNetworkStatus($('#networkCurrent'));
  mountSettingsProviders($('#settingsAdsbProviders'));mountAcarsSettings($('#settingsAcarsProviders'));mountTrackerSettings($('#settingsTrackerProviders'));
  $('#launcherEditor').ontoggle=()=>{launcherEditorExpanded=$('#launcherEditor').open};
  const excludedFold=$('#excludedDaysEditor');
