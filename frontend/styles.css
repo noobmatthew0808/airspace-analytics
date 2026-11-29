@@ -427,3 +427,16 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .shortcut-edit-row .shortcut-edit-actions{flex-wrap:wrap;align-items:center}
 .shortcut-save-status{flex:1 1 100%;min-width:0}
 @media(max-width:480px){.shortcut-edit-row .shortcut-edit-main{grid-template-columns:minmax(0,1fr)}}
+
+/* Launcher-only network status */
+.network-panel{border:1px solid var(--line);background:var(--panel);border-radius:12px;padding:13px;min-width:0}
+.network-heading{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.network-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin:10px 0}
+.network-grid div{min-width:0}
+.network-grid dt,.network-panel small{font-size:11px;color:var(--muted)}
+.network-grid dd{font-size:12px;font-weight:700;margin:1px 0;overflow-wrap:anywhere}
+.network-history{border-top:1px solid var(--line);margin-top:10px;padding-top:9px}
+.network-history summary{cursor:pointer;font-weight:700;font-size:12px}
+#networkHistory{max-height:330px;overflow:auto;margin:8px 0;font-size:11px}
+.network-event{display:grid;gap:2px;border-bottom:1px solid var(--line);padding:7px 0;overflow-wrap:anywhere}
+.network-event span{color:var(--muted)}

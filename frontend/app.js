@@ -556,12 +556,40 @@ function hrefFor(link){const host=location.hostname;const proto=location.protoco
  const port=link.port?':'+link.port:'';
  return `${proto}//${host}${port}${path.startsWith('/')?path:'/'+path}`;
 }
+
+function networkStatusMarkup(){
+ return '<section class="launcher-section"><h2>Network Status</h2><div class="network-panel"><div id="networkCurrent" aria-live="polite">Checking server Wi-Fi…</div><details class="network-history"><summary>Connection history</summary><div id="networkHistory">Waiting for readings…</div><small>Observed intervals only, from installation onwards. Gaps are not measured outages.</small></details></div></section>';
+}
+function networkProbeLabel(value){return ({reachable:'Reachable',no_reply:'No reply',unknown:'Unknown'})[value]||'Unknown'}
+function networkWifiLabel(value){return ({connected:'Connected',disconnected:'Disconnected',connecting:'Connecting',unknown:'Unknown'})[value]||'Unknown'}
+function networkDuration(seconds){return seconds<60?seconds+'s':Math.floor(seconds/60)+'m '+seconds%60+'s'}
+async function refreshNetworkStatus(target){
+ if(!target?.isConnected)return;
+ const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),5000);
+ try{
+  const response=await fetch('/api/monitoring/network',{signal:controller.signal,cache:'no-store'});
+  if(!response.ok)throw Error('Network status unavailable');
+  const d=await response.json(),r=d.current;
+  if(!target.isConnected)return;
+  if(d.stale||!r){target.textContent='Waiting for a fresh server reading…'}
+  else{
+   const items=[['Wi-Fi network',r.ssid],['Frequency band',r.band],['Frequency / channel',r.frequency_mhz==null?null:r.frequency_mhz+' MHz'+(r.channel==null?'':' · Ch '+r.channel)],['Signal strength',r.signal_dbm==null?(r.signal_percent==null?null:r.signal_percent+'%'):r.signal_dbm+' dBm'],['Local IP',r.ip],['Router',networkProbeLabel(r.gateway_status)],['Internet probe',networkProbeLabel(r.internet)]];
+   target.innerHTML='<div class="network-heading"><strong>'+esc(networkWifiLabel(r.wifi))+'</strong><span class="chip '+(r.wifi==='connected'?'aqua':r.wifi==='disconnected'?'red':'warn')+'">'+esc(r.band||'Band unknown')+'</span></div><dl class="network-grid">'+items.map(([key,value])=>'<div><dt>'+esc(key)+'</dt><dd>'+esc(value??'—')+'</dd></div>').join('')+'</dl><small>Last checked '+esc(when(r.at,{second:'2-digit'}))+' · Ping results, not proof of ISP failure.</small>';
+  }
+  const history=target.parentElement.querySelector('#networkHistory');
+  if(history)history.innerHTML=(d.history||[]).map(h=>'<div class="network-event"><strong>'+esc(networkWifiLabel(h.wifi))+' · '+esc(h.band||'Band unknown')+'</strong><span>'+esc(h.ssid||'No SSID')+' · Internet: '+esc(networkProbeLabel(h.internet))+' · Router: '+esc(networkProbeLabel(h.gateway_status))+'</span><small>'+esc(when(h.started_at,{second:'2-digit'}))+' · observed '+esc(networkDuration(Math.max(0,h.last_seen-h.started_at)))+'</small></div>').join('')||'No history recorded yet.';
+ }catch{if(target.isConnected)target.textContent='Server unreachable or network status unavailable.'}
+ finally{clearTimeout(timeout);if(target.isConnected)setTimeout(()=>refreshNetworkStatus(target),10000)}
+}
+
 async function renderHome(){
  const configured=getLinks();
  $('#page').innerHTML=`<div class="launcher-screen"><header class="launcher-header"><div class="launcher-brand"><span class="launcher-brand-icon">${icon('radar',23)}</span><div><h1>Airspace</h1><span>Your receiver tools</span></div></div><a class="launcher-settings" href="/analytics#settings" title="Manage links" aria-label="Settings">${icon('settings',19)}</a></header>
+ ${networkStatusMarkup()}
  ${launcherGroup('View Stats',configured.filter(x=>x.group!=='feeders'),true)}
  ${launcherGroup('Feeder Website Status',configured.filter(x=>x.group==='feeders'))}
  <footer class="launcher-footer"><span><i class="dot" id="launcherDot"></i><span id="launcherStatus">Checking Aerodrome</span></span><a href="/analytics#settings">Manage shortcuts</a></footer></div>`;
+ refreshNetworkStatus($('#networkCurrent'));
  // Inline image onerror attributes are blocked by the CSP. Detect
  // genuine image loads so failed favicon requests retain the initials.
  $$('.launcher-link-icon img').forEach(image=>{
