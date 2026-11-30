@@ -1205,18 +1205,50 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
  return suggestions.sort((a,b)=>b.score-a.score||b.date.localeCompare(a.date)).slice(0,6);
 }
 
+ function exclusionAssessment(x, low=null, trafficAvailable=true) {
+  const known=Number.isFinite(x.coverage);
+  const weighted=Number.isFinite(x.traffic_weighted_missing)?x.traffic_weighted_missing:0;
+  if(x.partial||x.before_history||(x.first_day&&!(known&&x.coverage<85)))
+   return {level:'Not assessed',priority:-2,reasons:[x.partial?'Day is still incomplete.':x.before_history?'Date predates available recording history.':'First recording day is not eligible unless coverage is below 85%.']};
+  const severe=known&&(x.coverage<85||weighted>=15), review=known&&(x.coverage<95||x.longest_gap>=60||weighted>=5);
+  const unusual=Number.isFinite(x.typical)&&x.typical>0&&x.observations<=x.typical*0.65;
+  const reasons=[];
+  if(known&&x.coverage<95)reasons.push('Recording coverage '+x.coverage.toFixed(1)+'% (below '+(x.coverage<85?'85':'95')+'%).');
+  if(known&&x.longest_gap>=60)reasons.push('Longest gap '+Math.floor(x.longest_gap/60)+'h '+String(x.longest_gap%60).padStart(2,'0')+'m (at least 60 minutes).');
+  if(known&&weighted>=5)reasons.push('Traffic-weighted missing coverage '+weighted.toFixed(1)+'% (at least '+(weighted>=15?'15':'5')+'%).');
+  if(unusual)reasons.push('Observations '+Math.round((1-x.observations/x.typical)*100)+'% below matching weekdays (at least 35%).');
+  if(low)reasons.push('Flights '+low.visitDrop+'% and observations '+low.observationDrop+'% below earlier matching weekdays.');
+  if(severe||review||low||unusual)return {level:severe?'Recommend exclusion':review?'Review coverage':'Review low traffic',priority:severe?2:review?1:0,reasons};
+  if(!known||!trafficAvailable)return {level:'Assessment incomplete',priority:-2,reasons:[!known?'Recording coverage unavailable.':'Secondary traffic check unavailable.']};
+  return {level:'No flag',priority:-1,reasons:['No automatic threshold met.',...(Number.isFinite(x.typical)?[]:['Not enough matching weekdays for a typical traffic baseline.'])]};
+ }
  function coverageSuggestions(rows, excluded=[], traffic=[]) {
   const ignored=new Set(excluded), byDate=new Map(traffic.map(x=>[x.date,x]));
-  return rows.filter(x=>!ignored.has(x.date)&&!x.partial&&!x.before_history&&(!x.first_day||(Number.isFinite(x.coverage)&&x.coverage<85)))
-   .map(x=>{
-    const low=byDate.get(x.date), known=Number.isFinite(x.coverage);
-    const weighted=Number.isFinite(x.traffic_weighted_missing)?x.traffic_weighted_missing:0;
-    const severe=known&&(x.coverage<85||weighted>=15), review=known&&(x.coverage<95||x.longest_gap>=60||weighted>=5);
-    const unusual=Number.isFinite(x.typical)&&x.typical>0&&x.observations<=x.typical*0.65;
-    if(!review&&!low&&!unusual)return null;
-    return {...x,traffic:low||null,level:severe?'Recommend exclusion':review?'Review coverage':'Review low traffic',
-     priority:severe?2:review?1:0};
-   }).filter(Boolean).sort((a,b)=>b.priority-a.priority||Math.max(100-(b.coverage??100),b.traffic_weighted_missing??0)-Math.max(100-(a.coverage??100),a.traffic_weighted_missing??0)||b.date.localeCompare(a.date));
+  return rows.filter(x=>!ignored.has(x.date))
+   .map(x=>{const low=byDate.get(x.date),assessment=exclusionAssessment(x,low);return {...x,traffic:low||null,...assessment}})
+   .filter(x=>x.priority>=0).sort((a,b)=>b.priority-a.priority||Math.max(100-(b.coverage??100),b.traffic_weighted_missing??0)-Math.max(100-(a.coverage??100),a.traffic_weighted_missing??0)||b.date.localeCompare(a.date));
+ }
+ // Re-run the same secondary traffic check with just the selected saved date
+ // hypothetically included. Never modify the actual settings or peer exclusions.
+ function savedExclusionAssessment(day, cache, excluded) {
+  const row=cache.coverage.days.find(x=>x.date===day);
+  if(!row)return {level:'Not assessed',priority:-2,reasons:['Outside the last 90 completed recorded days, or no recording history.']};
+  let low=null;
+  if(cache.trafficInputs){
+   const {visits,observations,first,today,bad}=cache.trafficInputs;
+   low=suggestedAverageExclusions(visits,observations,first,today,[...excluded.filter(d=>d!==day),...bad]).find(x=>x.date===day)||null;
+  }
+  return exclusionAssessment(row,low,!!cache.trafficInputs);
+ }
+ function renderSavedExclusionAssessments(fold,cache){
+  const excluded=excludedAverageDays();
+  for(const label of $$('[data-exclusion-assessment]',fold)){
+   const result=savedExclusionAssessment(label.dataset.exclusionAssessment,cache,excluded);
+   label.textContent=result.priority===2?'Would recommend exclusion':result.priority>=0?'Would flag for review':result.priority===-1?'Would not flag':result.level;
+   label.className='exclusion-assessment-label '+(result.priority===2?'recommend':result.priority>=0?'review':result.priority===-1?'clear':'');
+   const detail=$('.exclusion-assessment-detail',label.closest('details'));
+   if(detail)detail.innerHTML='<strong>Automatic assessment: '+esc(result.level)+'</strong>'+result.reasons.map(r=>'<div>'+esc(r)+'</div>').join('')+'<p class="muted tiny">Current rules, as if this date were not already excluded. Your saved exclusion is unchanged.</p>';
+  }
  }
  function exclusionDuration(minutes){
   return Number.isFinite(minutes)?Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'m':'Unavailable';
@@ -1288,7 +1320,7 @@ let suggestedExclusionCache=null;
 let suggestedExclusionRequest=null;
 function averageExclusionSettings(){
  const days=excludedAverageDays();
- const list=days.map(day=>'<div class="exclusion-saved-row"><details class="foldout exclusion-date" data-coverage-day="'+esc(day)+'"><summary>'+esc(day)+'</summary><div class="exclusion-date-detail"><p class="muted tiny">Open to view recording coverage.</p></div></details><button class="btn small" type="button" data-include-day="'+esc(day)+'">Include again</button></div>').join('')||'<span class="muted">All recorded dates are included.</span>';
+ const list=days.map(day=>'<div class="exclusion-saved-row"><details class="foldout exclusion-date" data-coverage-day="'+esc(day)+'"><summary>'+esc(day)+'<span class="exclusion-assessment-label" data-exclusion-assessment="'+esc(day)+'">Checking automatic assessment…</span></summary><div class="exclusion-assessment-detail muted tiny"></div><div class="exclusion-date-detail"><p class="muted tiny">Open to view recording coverage.</p></div></details><button class="btn small" type="button" data-include-day="'+esc(day)+'">Include again</button></div>').join('')||'<span class="muted">All recorded dates are included.</span>';
  return '<details class="foldout" id="excludedDaysEditor" '+(excludedEditorExpanded?'open':'')+'><summary>'+days.length+' excluded date(s)</summary>'+
   '<div class="setting-actions"><input id="excludeDate" type="date" value="2026-11-09" aria-label="Date to exclude"><button class="btn" id="addExcludedDay" type="button">Exclude</button></div>'+
   '<div id="excludedDaysList">'+list+'</div>'+
@@ -1317,20 +1349,22 @@ async function loadSuggestedAverageExclusions(){
       }
      }
      const coverage=await exclusionCoverageRequest();
-     let traffic=[];
+     let traffic=[],trafficInputs=null;
      try{
       const visits=await daily('flights');
       const observations=await daily('observations');
       const first=coverage.first_date||today;
       const bad=coverage.days.filter(x=>x.coverage===null||x.coverage<95||x.longest_gap>=60).map(x=>x.date);
       traffic=suggestedAverageExclusions(visits.series,observations.series,first,today,[...excludedAverageDays(),...bad]);
+      trafficInputs={visits:visits.series,observations:observations.series,first,today,bad};
      }catch{/* Coverage must still work if secondary analytics are unavailable. */}
-     return {day:today,at:Date.now(),coverage,traffic,excluded:excludedAverageDays().join(',')};
+     return {day:today,at:Date.now(),coverage,traffic,trafficInputs,excluded:excludedAverageDays().join(',')};
     })().finally(()=>{suggestedExclusionRequest=null});
    }
    suggestedExclusionCache=await suggestedExclusionRequest;
   }
   if(currentPage!=='settings'||$('#excludedDaysEditor')!==fold||!fold.open)return;
+  renderSavedExclusionAssessments(fold,suggestedExclusionCache);
   const candidates=coverageSuggestions(suggestedExclusionCache.coverage.days,excludedAverageDays(),suggestedExclusionCache.traffic);
    const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% or at least 15% traffic-weighted missing coverage is recommended. At least 5% weighted missing coverage prompts review. Traffic compares nearby completed matching weekdays, using well-recorded non-excluded days. Nothing is excluded automatically.</p>';
    if(!candidates.length){
@@ -1355,7 +1389,8 @@ async function loadSuggestedAverageExclusions(){
   });
  }catch(e){
   if(currentPage==='settings'&&$('#excludedDaysEditor')===fold&&fold.open)
-   {target.innerHTML='<p class="muted tiny">Suggestions unavailable: '+esc(String(e.message||e).replace(/\.$/,''))+'. Existing exclusions are unaffected.</p><button class="btn small" type="button" id="retrySuggestedExclusions">Retry</button>';$('#retrySuggestedExclusions').onclick=loadSuggestedAverageExclusions;}
+   {for(const label of $$('[data-exclusion-assessment]',fold))label.textContent='Assessment unavailable';
+    target.innerHTML='<p class="muted tiny">Suggestions unavailable: '+esc(String(e.message||e).replace(/\.$/,''))+'. Existing exclusions are unaffected.</p><button class="btn small" type="button" id="retrySuggestedExclusions">Retry</button>';$('#retrySuggestedExclusions').onclick=loadSuggestedAverageExclusions;}
  }
 }
 function updateBox(){return `<div class="auth-box">
