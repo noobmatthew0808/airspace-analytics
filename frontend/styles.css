@@ -492,3 +492,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .exclusion-saved-row .exclusion-date>summary{display:block;overflow-wrap:normal}.exclusion-saved-row .exclusion-assessment-label{display:block}
 
 .exclusion-priority{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:11px;margin:8px 0}.exclusion-priority strong{font-variant-numeric:tabular-nums}.exclusion-priority-track{grid-column:1/-1;height:6px;border-radius:4px;background:var(--line);overflow:hidden}.exclusion-priority-track i{display:block;height:100%;background:#d9a34e}
+
+/* Compact exclusion graphs only. */
+.exclusion-hour-controls{display:flex;gap:4px;margin:12px 0 5px;min-width:0}.exclusion-hour-controls .btn{flex:1;min-width:0;padding:6px 3px;font-size:10px;white-space:nowrap}.exclusion-hour-controls .btn.active{color:var(--panel);background:var(--aqua);border-color:var(--aqua)}
+.exclusion-profile-key{display:flex;gap:12px;flex-wrap:wrap;font-size:10px;color:var(--muted);margin:4px 0 7px}.exclusion-profile-key span{display:flex;align-items:center;gap:5px}.exclusion-profile-key i{display:inline-block;width:9px;height:9px;border-radius:2px}.exclusion-profile-key .actual{background:var(--aqua)}.exclusion-profile-key .typical{border:1px solid #f4c34d}.exclusion-hour-profile .exclusion-hour-track{height:90px}.exclusion-hour-profile .exclusion-hour-typical{border-color:#f4c34d;min-width:0}.exclusion-hour-profile .exclusion-hour-typical[style="height:0%"]{border:0}
