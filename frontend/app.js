@@ -1444,7 +1444,7 @@ async function renderSettings(){const rid=++renderId;
  const excludedFold=$('#excludedDaysEditor');
  excludedFold.addEventListener('toggle',()=>{excludedEditorExpanded=excludedFold.open;if(excludedFold.open)loadSuggestedAverageExclusions()});
  if(excludedFold.open)loadSuggestedAverageExclusions();
-  $('[data-coverage-day]',excludedFold).forEach(el=>el.addEventListener('toggle',()=>loadExclusionDate(el)));
+  $$('[data-coverage-day]',excludedFold).forEach(el=>el.addEventListener('toggle',()=>loadExclusionDate(el)));
  $('#healthchecksFold').addEventListener('toggle',()=>{if($('#healthchecksFold').open)refreshHealthchecks()});
  $('#hcRefresh').onclick=()=>refreshHealthchecks(true);
  $$('.shortcut-edit-row').forEach(row=>row.addEventListener('toggle',()=>{if(row.open)$$('.shortcut-edit-row').forEach(other=>{if(other!==row)other.open=false});}));
