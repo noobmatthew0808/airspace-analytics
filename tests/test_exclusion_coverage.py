@@ -15,7 +15,7 @@ class TestExclusionCoverage(unittest.TestCase):
             def epoch(d):
                 return int(datetime.combine(d, datetime.min.time(), data.UK).timestamp())
             with sqlite3.connect(path) as db:
-                db.executescript('CREATE TABLE concurrent_minute(minute_bucket INTEGER PRIMARY KEY,count INTEGER); CREATE TABLE sightings_hourly(hour_bucket INTEGER,sighting_count INTEGER,icao TEXT DEFAULT 'abc123',first_seen_at INTEGER,last_seen_at INTEGER,callsign TEXT);')
+                db.executescript('CREATE TABLE concurrent_minute(minute_bucket INTEGER PRIMARY KEY,count INTEGER); CREATE TABLE sightings_hourly(hour_bucket INTEGER,sighting_count INTEGER,icao TEXT DEFAULT \'abc123\',first_seen_at INTEGER,last_seen_at INTEGER,callsign TEXT);')
                 for weeks in (4,3,2,1,0):
                     day=target-timedelta(days=7*weeks)
                     begin,end=epoch(day),epoch(day+timedelta(days=1))
@@ -46,7 +46,7 @@ class TestExclusionCoverage(unittest.TestCase):
             def epoch(d):
                 return int(datetime.combine(d, datetime.min.time(), data.UK).timestamp())
             with sqlite3.connect(path) as db:
-                db.executescript('CREATE TABLE concurrent_minute(minute_bucket INTEGER PRIMARY KEY,count INTEGER); CREATE TABLE sightings_hourly(hour_bucket INTEGER,sighting_count INTEGER,icao TEXT DEFAULT 'abc123',first_seen_at INTEGER,last_seen_at INTEGER,callsign TEXT);')
+                db.executescript('CREATE TABLE concurrent_minute(minute_bucket INTEGER PRIMARY KEY,count INTEGER); CREATE TABLE sightings_hourly(hour_bucket INTEGER,sighting_count INTEGER,icao TEXT DEFAULT \'abc123\',first_seen_at INTEGER,last_seen_at INTEGER,callsign TEXT);')
                 for weeks in (-2,-1,0,1):
                     day = target+timedelta(days=7*weeks)
                     begin=epoch(day)
