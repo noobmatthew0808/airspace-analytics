@@ -275,7 +275,7 @@ def _load(c):
     return {'excluded_days':[DEFAULT_DATE],'links':None,'revision':0,'migrated':[],'dates_initialized':False,'launcher_feeders_v11042':True,'tat_three_v11043':True}
 
 def _public(state):
-    return {k:state[k] for k in ('excluded_days','links','revision')}
+    return {**{k:state[k] for k in ('excluded_days','links','revision')}, 'kept_days': sorted(set(state.get('kept_days',[]))-set(state['excluded_days']))}
 
 def read():
     with alerts._lock,alerts.connect() as c:return _public(_load(c))
@@ -293,7 +293,7 @@ def update(payload):
             incoming=payload.get('excluded_days')
             if incoming is not None:
                 incoming=dates(incoming)
-                if not state['dates_initialized']:state['excluded_days']=incoming
+                if not state['dates_initialized']:state['excluded_days']=dates(sorted(set(incoming)-set(state.get('removed_days',[]))))
                 else:state['excluded_days']=dates(sorted(set(state['excluded_days'])|(set(incoming)-set(state.get('removed_days',[])))))
                 state['dates_initialized']=True
             incoming_links=links(payload.get('links',[]))
@@ -316,14 +316,18 @@ def update(payload):
                     names.add(r['name'].strip().lower())
                 state['links']=links(existing)
             state['migrated'].append(client)
-        elif action in ('add_day','remove_day'):
+        elif action in ('add_day','remove_day','keep_day','review_day'):
             day=dates([payload.get('day')])[0]
             current=set(state['excluded_days'])
             removed=set(state.get('removed_days',[]))
+            kept=set(state.get('kept_days',[]))
             if action=='add_day':
-                current.add(day);removed.discard(day)
+                current.add(day);removed.discard(day);kept.discard(day)
+            elif action in ('remove_day','keep_day'):
+                current.discard(day);removed.add(day);kept.add(day)
             else:
-                current.discard(day);removed.add(day)
+                kept.discard(day)
+            state['kept_days']=sorted(kept)
             state['removed_days']=sorted(removed)
             state['excluded_days']=dates(sorted(current))
             state['dates_initialized']=True

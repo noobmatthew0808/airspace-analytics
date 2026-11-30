@@ -846,9 +846,39 @@ def exclusion_coverage(args: dict[str, str]) -> dict:
             samples = {int(r[0]) for r in db.execute(
                 'SELECT minute_bucket FROM concurrent_minute WHERE minute_bucket >= ? AND minute_bucket < ?',
                 (start, limit))}
-            observations = {int(r[0]): int(r[1] or 0) for r in db.execute(
-                'SELECT hour_bucket, SUM(sighting_count) FROM sightings_hourly WHERE hour_bucket >= ? AND hour_bucket < ? GROUP BY hour_bucket',
-                (start, limit))}
+            # Match the Traffic page's session boundary and four-hour lookback.
+            observations, visits, aircraft_counts = defaultdict(int), defaultdict(int), {}
+            daily_aircraft = defaultdict(set)
+            last_seen = {}
+            current_hour, hour_aircraft = None, set()
+            for index, r in enumerate(db.execute(
+                'SELECT icao,hour_bucket,sighting_count,first_seen_at,last_seen_at,callsign FROM sightings_hourly WHERE hour_bucket >= ? AND hour_bucket < ? ORDER BY hour_bucket,icao',
+                (start-4*3600, limit)), 1):
+                if index > MAX_ROWS or (index % 10000 == 0 and monotonic() > deadline):
+                    raise DataError('Recording review is too large; try a single date.')
+                icao = (r['icao'] or '').lower()
+                if not icao:
+                    continue
+                hour = int(r['hour_bucket'])
+                seen_start = int(r['first_seen_at'] or hour)
+                seen_end = int(r['last_seen_at'] or hour)
+                callsign = (r['callsign'] or '').strip().upper()
+                last = last_seen.get(icao)
+                new_visit = not last or seen_start-last[0] > SESSION_GAP or (last[1] and callsign and last[1] != callsign)
+                last_seen[icao] = (max(seen_end,last[0]) if last else seen_end,callsign or (last[1] if last else ''))
+                if hour < start or seen_end < start or seen_start >= limit:
+                    continue
+                if current_hour != hour:
+                    if current_hour is not None:
+                        aircraft_counts[current_hour] = len(hour_aircraft)
+                    current_hour, hour_aircraft = hour, set()
+                hour_aircraft.add(icao)
+                daily_aircraft[datetime.fromtimestamp(hour,UK).date()].add(icao)
+                observations[hour] += int(r['sighting_count'] or 0)
+                if new_visit and start <= seen_start < limit:
+                    visits[(seen_start//3600)*3600] += 1
+            if current_hour is not None:
+                aircraft_counts[current_hour] = len(hour_aircraft)
     except sqlite3.OperationalError as exc:
         raise DataError('Could not read recording coverage: ' + str(exc)) from exc
     finally:
@@ -877,12 +907,13 @@ def exclusion_coverage(args: dict[str, str]) -> dict:
                 recorded += count
                 hours.append({'label':datetime.fromtimestamp(hour, UK).strftime('%H:%M %Z'),
                               'expected':(hour_end-hour)//60, 'recorded':count if known else None,
-                              'observations':observations.get(hour, 0)})
+                              'observations':observations.get(hour, 0), 'flights':visits.get(hour,0), 'aircraft':aircraft_counts.get(hour,0)})
             row = {'date':day.isoformat(), 'start':begin, 'end':stop, 'expected':expected,
                    'recorded':recorded if known else None,
                    'coverage':round(100*recorded/expected, 2) if known else None,
                    'longest_gap':longest if known else None,
                    'observations':sum(h['observations'] for h in hours),
+                   'flights':sum(h['flights'] for h in hours), 'aircraft':len(daily_aircraft.get(day,())),
                    'first_day':day == first_day, 'partial':stop < finish,
                    'before_history':first_day is None or day < first_day}
             row['hours'] = hours
@@ -904,23 +935,34 @@ def exclusion_coverage(args: dict[str, str]) -> dict:
                  and p['coverage'] is not None and p['coverage'] >= 95 and p['longest_gap'] < 60]
         peers.sort(key=lambda p:(abs((datetime.strptime(p['date'],'%Y-%m-%d').date()-day).days),p['date']))
         peers = peers[:8]
-        row['peers'] = [{'date':p['date'], 'observations':p['observations'], 'coverage':p['coverage']} for p in peers]
-        row['typical'] = median([p['observations'] for p in peers])
+        metrics = ('flights','aircraft','observations')
+        row['peers'] = [{k:p[k] for k in ('date','coverage',*metrics)} for p in peers]
+        row['metric_typical'] = {m:median([p[m] for p in peers]) for m in metrics}
+        row['typical'] = row['metric_typical']['observations']
         row['traffic_weighted_missing'] = None
         row['hourly_peer_count'] = 0
         # DST days retain real minute coverage; avoid ambiguous clock-hour weights.
         profile = [p for p in peers if len(p['hours']) == 24 and p['expected'] == 1440]
         if len(row['hours']) == 24 and row['expected'] == 1440 and not row['partial'] and len(profile)>=2:
             row['hourly_peer_count'] = len(profile)
-            normal = []
-            for i, hour in enumerate(row['hours']):
-                typical = median([p['hours'][i]['observations'] for p in profile
-                                  if p['hours'][i]['recorded'] is not None and p['hours'][i]['recorded'] >= 57])
-                hour['typical'] = typical
-                normal.append(typical)
-            if all(v is not None for v in normal) and sum(normal)>0 and row['recorded'] is not None:
-                missing = sum(v*(1-h['recorded']/h['expected']) for v,h in zip(normal,row['hours']))
-                row['traffic_weighted_missing'] = round(100*missing/sum(normal),2)
+            weights = {}
+            for m in metrics:
+                normal = []
+                for i, hour in enumerate(row['hours']):
+                    typical = median([p['hours'][i][m] for p in profile
+                                      if p['hours'][i]['recorded'] is not None and p['hours'][i]['recorded'] >= 57])
+                    hour.setdefault('metric_typical',{})[m] = typical
+                    if m == 'observations':
+                        hour['typical'] = typical
+                    normal.append(typical)
+                if all(v is not None for v in normal) and sum(normal)>0 and row['recorded'] is not None:
+                    missing = sum(v*(1-h['recorded']/h['expected']) for v,h in zip(normal,row['hours']))
+                    weights[m] = round(100*missing/sum(normal),2)
+            row['metric_weighted_missing'] = weights
+            # Preserve the existing sample estimate for compatibility; expose
+            # the combined estimate separately to the review algorithm.
+            row['traffic_weighted_missing'] = weights.get('observations')
+            row['combined_weighted_missing'] = median(list(weights.values()))
         rows.append(row if requested else {k:v for k,v in row.items() if k!='hours'})
     return {'days':rows, 'first_date':first_day.isoformat() if first_day else None,
             'minute_data_available':first_min is not None}
