@@ -827,7 +827,7 @@ def exclusion_coverage(args: dict[str, str]) -> dict:
                 raise ValueError()
         except ValueError:
             raise DataError('Choose a valid calendar date.')
-        start_day, end_day = selected - timedelta(days=56), selected + timedelta(days=1)
+        start_day, end_day = selected - timedelta(days=56), min(today, selected + timedelta(days=56)) + timedelta(days=1)
     else:
         start_day, end_day = today - timedelta(days=146), today
     def midnight(day):
@@ -859,7 +859,7 @@ def exclusion_coverage(args: dict[str, str]) -> dict:
     while day < end_day:
         begin, finish = midnight(day), midnight(day + timedelta(days=1))
         stop = min(finish, limit)
-        if day == end_day-timedelta(days=1) and requested or (first_day is not None and day >= first_day):
+        if (requested and day == selected) or (first_day is not None and day >= first_day):
             expected = max(0, (stop-begin)//60)
             known = first_min is not None and first_day is not None and day >= first_day and expected > 0
             recorded = longest = gap = 0
@@ -885,20 +885,43 @@ def exclusion_coverage(args: dict[str, str]) -> dict:
                    'observations':sum(h['observations'] for h in hours),
                    'first_day':day == first_day, 'partial':stop < finish,
                    'before_history':first_day is None or day < first_day}
-            peers = [history.get(day-timedelta(days=7*i)) for i in range(1,9)]
-            peers = [p for p in peers if p and p['date'] not in excluded and not p['first_day']
-                     and p['coverage'] is not None and p['coverage'] >= 95 and p['longest_gap'] < 60]
-            row['peers'] = [{'date':p['date'], 'observations':p['observations'], 'coverage':p['coverage']} for p in peers]
-            values = sorted(p['observations'] for p in peers)
-            n = len(values)
-            row['typical'] = (values[n//2] if n%2 else (values[n//2-1]+values[n//2])/2) if n>=2 else None
+            row['hours'] = hours
             history[day] = row
-            if requested and day == selected:
-                row['hours'] = hours
-                rows.append(row)
-            elif not requested and day >= today-timedelta(days=90):
-                rows.append(row)
         day += timedelta(days=1)
+    def median(values):
+        values = sorted(values)
+        n = len(values)
+        return (values[n//2] if n%2 else (values[n//2-1]+values[n//2])/2) if n>=2 else None
+    for day, row in history.items():
+        if requested and day != selected:
+            continue
+        if not requested and day < today-timedelta(days=90):
+            continue
+        # Use completed matching weekdays before and after the selected date.
+        peers = [history.get(day+timedelta(days=7*i)) for i in range(-8,9) if i]
+        peers = [p for p in peers if p and p['date'] not in excluded and not p['first_day']
+                 and not p['partial'] and p['date'] < today.isoformat()
+                 and p['coverage'] is not None and p['coverage'] >= 95 and p['longest_gap'] < 60]
+        peers.sort(key=lambda p:(abs((datetime.strptime(p['date'],'%Y-%m-%d').date()-day).days),p['date']))
+        peers = peers[:8]
+        row['peers'] = [{'date':p['date'], 'observations':p['observations'], 'coverage':p['coverage']} for p in peers]
+        row['typical'] = median([p['observations'] for p in peers])
+        row['traffic_weighted_missing'] = None
+        row['hourly_peer_count'] = 0
+        # DST days retain real minute coverage; avoid ambiguous clock-hour weights.
+        profile = [p for p in peers if len(p['hours']) == 24 and p['expected'] == 1440]
+        if len(row['hours']) == 24 and row['expected'] == 1440 and not row['partial'] and len(profile)>=2:
+            row['hourly_peer_count'] = len(profile)
+            normal = []
+            for i, hour in enumerate(row['hours']):
+                typical = median([p['hours'][i]['observations'] for p in profile
+                                  if p['hours'][i]['recorded'] is not None and p['hours'][i]['recorded'] >= 57])
+                hour['typical'] = typical
+                normal.append(typical)
+            if all(v is not None for v in normal) and sum(normal)>0 and row['recorded'] is not None:
+                missing = sum(v*(1-h['recorded']/h['expected']) for v,h in zip(normal,row['hours']))
+                row['traffic_weighted_missing'] = round(100*missing/sum(normal),2)
+        rows.append(row if requested else {k:v for k,v in row.items() if k!='hours'})
     return {'days':rows, 'first_date':first_day.isoformat() if first_day else None,
             'minute_data_available':first_min is not None}
 

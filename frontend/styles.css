@@ -468,3 +468,9 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .exclusion-week-row>div{height:9px;background:var(--line);border-radius:3px;overflow:hidden}
 .exclusion-week-row i{display:block;height:100%;background:var(--aqua)}
 .exclusion-week-row:first-child i{background:#d78a36}
+
+/* Comparable hourly and weekday scales, scoped to exclusion settings. */
+.exclusion-hour-track.traffic{position:relative}
+.exclusion-hour-typical{position:absolute;bottom:0;left:0;right:0;border:1px solid #e4a14d;border-radius:2px;pointer-events:none;box-sizing:border-box}
+.exclusion-week-row{grid-template-columns:clamp(98px,34%,155px) minmax(20px,1fr) 65px}
+.exclusion-week-row>strong{text-align:right;font-variant-numeric:tabular-nums}
