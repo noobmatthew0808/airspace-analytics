@@ -1,3 +1,7 @@
+# v1.10.52 — Recording coverage and exclusion review
+
+- Prioritise minute coverage and long gaps, including entirely missing days. Compare observations with the median of up to eight earlier matching weekdays with at least 95% coverage, excluding manually excluded days. Expand existing and suggested dates for coverage, hourly graphs, same-weekday history and available monitoring overlaps. Preserve manual approval, stored settings and read-only Aerodrome access.
+
 # v1.10.51 — Correct Wi-Fi profile activation
 
 - Activate the existing saved Wi-Fi profiles directly without changing their wireless band/channel settings. Allow 60 seconds for NetworkManager activation and retry verification while DHCP/routing settle. Preserve exact command errors and avoid reconnecting a healthy fallback unnecessarily. Verify rollback band and IPv4 reachability. Keep the fixed privileged helper and existing recovery logic; reinstall the helper locally after updating.

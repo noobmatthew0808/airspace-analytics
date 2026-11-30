@@ -1184,8 +1184,9 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
   if(previous.length<7)continue;
   const weekday=new Date(day.date+'T12:00:00Z').getUTCDay();
   const sameWeekday=previous.filter(x=>new Date(x.date+'T12:00:00Z').getUTCDay()===weekday);
-  const matched=sameWeekday.length>=3;
-  const peers=matched?sameWeekday:previous.slice(-28);
+  const matched=sameWeekday.length>=2;
+  if(!matched)continue;
+  const peers=sameWeekday;
   const usualVisits=median(peers.map(x=>x.visits));
   const usualObservations=median(peers.map(x=>x.observations));
   if(usualVisits<15||usualObservations<150)continue;
@@ -1203,12 +1204,88 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
  }
  return suggestions.sort((a,b)=>b.score-a.score||b.date.localeCompare(a.date)).slice(0,6);
 }
-let excludedEditorExpanded=false;
+
+ function coverageSuggestions(rows, excluded=[], traffic=[]) {
+  const ignored=new Set(excluded), byDate=new Map(traffic.map(x=>[x.date,x]));
+  return rows.filter(x=>!ignored.has(x.date)&&!x.partial&&!x.before_history&&!x.first_day)
+   .map(x=>{
+    const low=byDate.get(x.date), known=Number.isFinite(x.coverage);
+    const severe=known&&x.coverage<85, review=known&&(x.coverage<95||x.longest_gap>=60);
+    const unusual=Number.isFinite(x.typical)&&x.typical>0&&x.observations<=x.typical*0.65;
+    if(!review&&!low&&!unusual)return null;
+    return {...x,traffic:low||null,level:severe?'Recommend exclusion':review?'Review coverage':'Review low traffic',
+     priority:severe?2:review?1:0};
+   }).filter(Boolean).sort((a,b)=>b.priority-a.priority||(a.coverage??101)-(b.coverage??101)||b.date.localeCompare(a.date));
+ }
+ function exclusionDuration(minutes){
+  return Number.isFinite(minutes)?Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'m':'Unavailable';
+ }
+ function coverageMarkup(x, hourly=false){
+  const known=Number.isFinite(x.coverage),pct=known?Math.max(0,Math.min(100,x.coverage)):0;
+  let out='<div class="exclusion-stats"><span>Recording coverage</span><strong>'+(known?pct.toFixed(1)+'%':'Unavailable')+'</strong>'+
+   '<span>Recorded time</span><strong>'+exclusionDuration(x.recorded)+'</strong>'+
+   '<span>Missing minute records</span><strong>'+exclusionDuration(known?x.expected-x.recorded:null)+'</strong>'+
+   '<span>Longest recording gap</span><strong>'+exclusionDuration(x.longest_gap)+'</strong>'+
+   '<span>Aircraft observations</span><strong>'+fmt(x.observations)+'</strong></div>';
+  if(known)out+='<div class="exclusion-coverage-bar" role="img" aria-label="'+esc(pct+' percent recorded')+'"><i style="width:'+pct+'%"></i></div>';
+  const peers=x.peers||[], weekday=new Date(x.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'long',timeZone:'Europe/London'});
+  out+='<p class="muted tiny">Previous '+esc(weekday)+'s: '+peers.length+' eligible weeks'+(Number.isFinite(x.typical)?' · typical '+fmt(x.typical)+' observations'+(x.typical>0?' · '+Math.round((x.observations/x.typical-1)*100)+'% vs typical':''):' · need at least 2 for a comparison')+'.</p>';
+  if(hourly&&peers.length){
+   const max=Math.max(1,x.observations,...peers.map(p=>p.observations));
+   out+='<div class="exclusion-week-graph">'+[{date:x.date,observations:x.observations},...peers].map((p,i)=>'<div class="exclusion-week-row"><span>'+esc(p.date)+(i===0?' (selected)':'')+'</span><div><i style="width:'+100*p.observations/max+'%"></i></div><strong>'+fmt(p.observations)+'</strong></div>').join('')+'</div>';
+  }
+  if(hourly&&x.hours?.length){
+   const max=Math.max(1,...x.hours.map(h=>h.observations));
+   for(const traffic of [false,true]){
+    out+='<div class="exclusion-legend">'+(traffic?'Hourly observations':'Hourly coverage · green recorded, red missing')+'</div>'+
+     '<div class="exclusion-hour-chart" style="--hours:'+x.hours.length+'" role="group" aria-label="'+(traffic?'Hourly aircraft observations':'Hourly recording coverage')+'">'+x.hours.map((h,i)=>{
+      const percent=traffic?100*h.observations/max:h.recorded===null?0:100*h.recorded/Math.max(1,h.expected);
+      const label=h.label+': '+(traffic?fmt(h.observations)+' observations':h.recorded===null?'coverage unavailable':h.recorded+' of '+h.expected+' minutes recorded');
+      return '<div class="exclusion-hour" title="'+esc(label)+'" aria-label="'+esc(label)+'"><div class="exclusion-hour-track '+(traffic?'traffic':h.recorded===null?'unknown':'')+'"><i style="height:'+Math.max(0,Math.min(100,percent))+'%"></i></div><span>'+((i%6===0||i===x.hours.length-1)?esc(h.label.slice(0,2)):'&nbsp;')+'</span></div>';
+     }).join('')+'</div>';
+   }
+  }
+  return out+(x.first_day?'<p class="muted tiny">First recorded day: time before installation may be missing.</p>':'')+
+   (x.partial?'<p class="muted tiny">Partial day: elapsed whole minutes only.</p>':'')+
+   (x.before_history?'<p class="muted tiny">Date predates available history.</p>':'')+
+   '<p class="muted tiny">Minute records estimate recording coverage, not guaranteed receiver uptime. Low traffic alone does not prove an outage.</p>';
+ }
+ async function exclusionCoverageRequest(params={}){
+  for(let attempt=0;;attempt++){
+   try{return await api('/api/exclusion-coverage',{...params,exclude_days:excludedAverageDays().join(',')})}
+   catch(e){if(attempt>=4||!/already (running|processing)/i.test(String(e.message)))throw e;await new Promise(resolve=>setTimeout(resolve,500*2**attempt))}
+  }
+ }
+ async function loadExclusionDate(details){
+  const target=$('.exclusion-date-detail',details),day=details.dataset.coverageDay;
+  if(!details.open||!target||target.dataset.loaded||target.dataset.loading)return;
+  target.dataset.loading='yes';target.innerHTML=loading('Checking recorded minutes…');
+  try{
+   const result=await exclusionCoverageRequest({date:day});
+   const row=result.days?.[0];if(!row)throw Error('No history available for this date');
+   target.innerHTML=coverageMarkup(row,true)+'<p class="muted tiny exclusion-monitor">Checking monitoring history…</p>';
+   target.dataset.loaded='yes';
+   const monitor=$('.exclusion-monitor',target);
+   try{
+    const health=await api('/api/monitoring/healthchecks');
+    const checks=(health.checks||[]).filter(c=>c.name==='ADSB.im Receiver'||c.name==='Ubuntu Server');
+    const overlaps=checks.flatMap(c=>(c.outages||[]).map(o=>{
+     const start=Date.parse(o.started_at)/1000,end=o.ended_at?Date.parse(o.ended_at)/1000:Date.now()/1000;
+     return {name:c.name,minutes:Math.ceil(Math.max(0,Math.min(row.end,end)-Math.max(row.start,start))/60)};
+    }).filter(o=>o.minutes>0));
+    monitor.textContent=overlaps.length?'Monitoring overlaps: '+overlaps.map(o=>o.name+' '+exclusionDuration(o.minutes)).join(' · '):
+     health.error||!checks.length||checks.some(c=>c.history_error||c.status==='not_found')?'Monitoring history unavailable or incomplete.':'No overlapping outage in available monitoring history; this does not prove uptime.';
+   }catch{monitor.textContent='Monitoring history unavailable; local coverage is still shown.'}
+  }catch(e){target.innerHTML='<p class="muted tiny">'+esc(e.message)+'</p><button class="btn small" type="button">Retry</button>';$('button',target).onclick=()=>loadExclusionDate(details)}
+  finally{delete target.dataset.loading}
+ }
+
+ let excludedEditorExpanded=false;
 let suggestedExclusionCache=null;
 let suggestedExclusionRequest=null;
 function averageExclusionSettings(){
  const days=excludedAverageDays();
- const list=days.map(day=>'<div class="setting-actions excluded-day-row"><span>'+esc(day)+'</span><button class="btn small" type="button" data-include-day="'+esc(day)+'">Include again</button></div>').join('')||'<span class="muted">All recorded dates are included.</span>';
+ const list=days.map(day=>'<div class="exclusion-saved-row"><details class="foldout exclusion-date" data-coverage-day="'+esc(day)+'"><summary>'+esc(day)+'</summary><div class="exclusion-date-detail"><p class="muted tiny">Open to view recording coverage.</p></div></details><button class="btn small" type="button" data-include-day="'+esc(day)+'">Include again</button></div>').join('')||'<span class="muted">All recorded dates are included.</span>';
  return '<details class="foldout" id="excludedDaysEditor" '+(excludedEditorExpanded?'open':'')+'><summary>'+days.length+' excluded date(s)</summary>'+
   '<div class="setting-actions"><input id="excludeDate" type="date" value="2026-11-09" aria-label="Date to exclude"><button class="btn" id="addExcludedDay" type="button">Exclude</button></div>'+
   '<div id="excludedDaysList">'+list+'</div>'+
@@ -1222,7 +1299,7 @@ async function loadSuggestedAverageExclusions(){
  target.innerHTML=loading('Checking recent daily activity…');
  try{
   const today=ukToday();
-  if(!suggestedExclusionCache||suggestedExclusionCache.day!==today||Date.now()-suggestedExclusionCache.at>300000){
+  if(!suggestedExclusionCache||suggestedExclusionCache.day!==today||suggestedExclusionCache.excluded!==excludedAverageDays().join(',')||Date.now()-suggestedExclusionCache.at>300000){
    if(!suggestedExclusionRequest){
     // The backend limits concurrent database analyses. Run both serially
     // and retry only contention errors with bounded backoff.
@@ -1236,34 +1313,33 @@ async function loadSuggestedAverageExclusions(){
        }
       }
      }
-     const visits=await daily('flights');
-     const observations=await daily('observations');
-     return {day:today,at:Date.now(),visits,observations};
+     const coverage=await exclusionCoverageRequest();
+     let traffic=[];
+     try{
+      const visits=await daily('flights');
+      const observations=await daily('observations');
+      const first=coverage.first_date||today;
+      const bad=coverage.days.filter(x=>x.coverage===null||x.coverage<95||x.longest_gap>=60).map(x=>x.date);
+      traffic=suggestedAverageExclusions(visits.series,observations.series,first,today,[...excludedAverageDays(),...bad]);
+     }catch{/* Coverage must still work if secondary analytics are unavailable. */}
+     return {day:today,at:Date.now(),coverage,traffic,excluded:excludedAverageDays().join(',')};
     })().finally(()=>{suggestedExclusionRequest=null});
    }
    suggestedExclusionCache=await suggestedExclusionRequest;
   }
   if(currentPage!=='settings'||$('#excludedDaysEditor')!==fold||!fold.open)return;
-  const recordStart=suggestedExclusionCache.visits.coverage?.first;
-  const firstDay=recordStart?new Date(recordStart*1000).toLocaleDateString('sv-SE',{timeZone:'Europe/London'}):
-   suggestedExclusionCache.visits.series.find(x=>x.has_data===true)?.key||today;
-  const candidates=suggestedAverageExclusions(suggestedExclusionCache.visits.series,
-   suggestedExclusionCache.observations.series,firstDay,today,excludedAverageDays());
-  if(!candidates.length){
-   target.innerHTML='<p class="muted tiny">No clear unusually low dates found. Suggestions require at least 7 earlier recorded days; today, the first partial day and days with no observations are skipped.</p>';
-   return;
-  }
-  target.innerHTML='<p class="muted tiny">Compared with earlier recorded days. A low count does not prove missing data or an outage.</p>'+
-   '<div class="suggested-exclusions-list">'+candidates.map(x=>{
-    const date=new Date(x.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short',year:'numeric'});
-    const basis=x.sameWeekday?'previous matching weekdays':'previous recorded days';
-    return '<div class="suggested-exclusion-row"><div class="suggested-exclusion-info">'+
-     '<strong>'+esc(date)+'</strong><span class="muted tiny">'+x.comparisonDays+' '+basis+'</span>'+
-     '<span class="tiny">Visits: <b>'+fmt(x.visits)+'</b> vs typical '+fmt(x.usualVisits)+' (−'+x.visitDrop+'%)</span>'+
-     '<span class="tiny">Observations: <b>'+fmt(x.observations)+'</b> vs typical '+fmt(x.usualObservations)+' (−'+x.observationDrop+'%)</span>'+
-     '</div><button class="btn small" type="button" data-suggest-exclude="'+esc(x.date)+'">Add to excluded</button></div>';
-   }).join('')+'</div>';
-  $$('[data-suggest-exclude]',target).forEach(btn=>btn.onclick=async()=>{
+  const candidates=coverageSuggestions(suggestedExclusionCache.coverage.days,excludedAverageDays(),suggestedExclusionCache.traffic);
+   const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% is recommended. Traffic compares previous matching weekdays only, using well-recorded non-excluded days. Nothing is excluded automatically.</p>';
+   if(!candidates.length){
+    target.innerHTML=note+'<p class="muted tiny">'+(suggestedExclusionCache.coverage.minute_data_available?'No coverage or traffic anomalies found.':'Minute coverage unavailable; no verified coverage assessment.')+'</p>';return;
+   }
+   target.innerHTML=note+'<div class="suggested-exclusions-list">'+candidates.map(x=>
+    '<div class="suggested-exclusion-row"><div class="suggested-exclusion-info"><strong>'+esc(x.date)+' · '+esc(x.level)+'</strong>'+
+    coverageMarkup(x)+(x.traffic?'<p class="muted tiny">Flights −'+x.traffic.visitDrop+'%, observations −'+x.traffic.observationDrop+'% vs previous matching weekdays.</p>':'')+
+    '<details class="foldout exclusion-date" data-coverage-day="'+esc(x.date)+'"><summary>Hourly details</summary><div class="exclusion-date-detail"></div></details></div>'+
+    '<button class="btn small" type="button" data-suggest-exclude="'+esc(x.date)+'">Add to excluded</button></div>').join('')+'</div>';
+   $$('[data-coverage-day]',target).forEach(el=>el.addEventListener('toggle',()=>loadExclusionDate(el)));
+   $$('[data-suggest-exclude]',target).forEach(btn=>btn.onclick=async()=>{
    const day=btn.dataset.suggestExclude,excluded=excludedAverageDays();
    if(excluded.includes(day))return;
    if(excluded.length>=64){
@@ -1368,6 +1444,7 @@ async function renderSettings(){const rid=++renderId;
  const excludedFold=$('#excludedDaysEditor');
  excludedFold.addEventListener('toggle',()=>{excludedEditorExpanded=excludedFold.open;if(excludedFold.open)loadSuggestedAverageExclusions()});
  if(excludedFold.open)loadSuggestedAverageExclusions();
+  $$('[data-coverage-day]',excludedFold).forEach(el=>el.addEventListener('toggle',()=>loadExclusionDate(el)));
  $('#healthchecksFold').addEventListener('toggle',()=>{if($('#healthchecksFold').open)refreshHealthchecks()});
  $('#hcRefresh').onclick=()=>refreshHealthchecks(true);
  $$('.shortcut-edit-row').forEach(row=>row.addEventListener('toggle',()=>{if(row.open)$$('.shortcut-edit-row').forEach(other=>{if(other!==row)other.open=false});}));
