@@ -84,3 +84,11 @@ assert.equal(combined({flights:50,aircraft:50},{flights:100,aircraft:100,observa
 assert.equal(exclusionAssessment(row('2026-11-20',100,0,{flights:60,aircraft:60,observations:100,metric_typical:{flights:100,aircraft:100,observations:100}})).level,'Review low traffic');
 assert.equal(exclusionAssessment(row('2026-11-20',100,0,{flights:100,aircraft:100,observations:20,metric_typical:{flights:100,aircraft:100,observations:100}})).level,'No flag');
 assert(js.includes('data-keep-day')&&js.includes('data-review-day')&&js.includes('kept_days')&&js.includes('syncExclusionPanel'));
+
+const ranked=coverage([row('2026-11-20',86,24),row('2026-11-17',84.1,181),row('2026-11-09',21.9,1124,{first_day:true}),row('2026-11-21',100,0,{flights:40,aircraft:40,observations:40,metric_typical:{flights:100,aircraft:100,observations:100}})]);
+assert.deepEqual(ranked.map(x=>x.date),['2026-11-09','2026-11-17','2026-11-20','2026-11-21']);
+assert(ranked[0].score>ranked[1].score&&ranked[1].score>ranked[2].score&&ranked[2].score>ranked[3].score);
+assert(ranked.every(x=>x.score>=0&&x.score<=100));
+assert.equal(savedExclusionAssessment(excluded[0],cache,excluded).score,exclusionAssessment(manuallySaved[0]).score);
+assert.equal(exclusionAssessment(row('2026-11-20',100,0)).score,0);
+assert(js.includes('Exclusion priority')&&js.includes('not a probability'));

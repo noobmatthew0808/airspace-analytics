@@ -1210,6 +1210,24 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
   const ratios=Object.keys(reviewMetrics).map(m=>Number.isFinite(values?.[m])&&Number.isFinite(baseline?.[m])&&baseline[m]>0?100*values[m]/baseline[m]:null);
   return ratios.every(Number.isFinite)?ratios.reduce((a,b)=>a+b,0)/3:null;
  }
+ // A review-priority index, not a probability of receiver failure.
+ // Preserve the existing recommendation tiers, then rank within each tier
+ // by the strongest quantified evidence. Do not add correlated deficits.
+ function exclusionPriorityScore(x,priority){
+  if(priority<0)return priority===-1?0:null;
+  const combined=combinedActivity(x,x.metric_typical);
+  const weighted=x.combined_weighted_missing??x.traffic_weighted_missing;
+  const evidence=Math.max(0,Number.isFinite(x.coverage)?100-x.coverage:0,
+   Number.isFinite(weighted)?weighted:0,
+   Number.isFinite(x.longest_gap)&&x.expected>0?100*x.longest_gap/x.expected:0,
+   Number.isFinite(combined)?100-combined:0);
+  const [floor,ceiling]=priority===2?[80,100]:priority===1?[50,79]:[25,49];
+  return Math.round(floor+(ceiling-floor)*Math.min(100,evidence)/100);
+ }
+ function exclusionScoreMarkup(score){
+  if(!Number.isFinite(score))return '';
+  return '<div class="exclusion-priority"><span>Exclusion priority</span><strong>'+score+'/100</strong><div class="exclusion-priority-track"><i style="width:'+score+'%"></i></div></div>';
+ }
  function exclusionAssessment(x, low=null, trafficAvailable=true) {
   const known=Number.isFinite(x.coverage);
   const weighted=Number.isFinite(x.combined_weighted_missing)?x.combined_weighted_missing:(!x.metric_typical&&Number.isFinite(x.traffic_weighted_missing)?x.traffic_weighted_missing:0);
@@ -1225,15 +1243,15 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
   if(known&&weighted>=5)reasons.push('Traffic-weighted missing coverage '+weighted.toFixed(1)+'% (at least '+(weighted>=15?'15':'5')+'%).');
   if(unusual)reasons.push(x.metric_typical?'Combined traffic '+Math.round(100-combined)+'% below typical; '+drops.map(m=>reviewMetrics[m]).join(', ')+' at least 20% below typical.':'Observations '+Math.round((1-x.observations/x.typical)*100)+'% below matching weekdays (at least 35%).');
   if(low)reasons.push('Flights '+low.visitDrop+'% and observations '+low.observationDrop+'% below earlier matching weekdays.');
-  if(severe||review||low||unusual)return {level:severe?'Recommend exclusion':review?'Review coverage':'Review low traffic',priority:severe?2:review?1:0,reasons};
+  if(severe||review||low||unusual){const priority=severe?2:review?1:0;return {level:severe?'Recommend exclusion':review?'Review coverage':'Review low traffic',priority,score:exclusionPriorityScore(x,priority),reasons}}
   if(!known||!trafficAvailable)return {level:'Assessment incomplete',priority:-2,reasons:[!known?'Recording coverage unavailable.':'Secondary traffic check unavailable.']};
-  return {level:'No flag',priority:-1,reasons:['No automatic threshold met.',...(Number.isFinite(x.typical)?[]:['Not enough matching weekdays for a typical traffic baseline.'])]};
+  return {level:'No flag',priority:-1,score:0,reasons:['No automatic threshold met.',...(Number.isFinite(x.typical)?[]:['Not enough matching weekdays for a typical traffic baseline.'])]};
  }
  function coverageSuggestions(rows, excluded=[], traffic=[]) {
   const ignored=new Set(excluded), byDate=new Map(traffic.map(x=>[x.date,x]));
   return rows.filter(x=>!ignored.has(x.date))
    .map(x=>{const low=byDate.get(x.date),assessment=exclusionAssessment(x,low);return {...x,traffic:low||null,...assessment}})
-   .filter(x=>x.priority>=0).sort((a,b)=>b.priority-a.priority||Math.max(100-(b.coverage??100),b.combined_weighted_missing??b.traffic_weighted_missing??0)-Math.max(100-(a.coverage??100),a.combined_weighted_missing??a.traffic_weighted_missing??0)||b.date.localeCompare(a.date));
+   .filter(x=>x.priority>=0).sort((a,b)=>b.score-a.score||Math.max(100-(b.coverage??100),b.combined_weighted_missing??b.traffic_weighted_missing??0)-Math.max(100-(a.coverage??100),a.combined_weighted_missing??a.traffic_weighted_missing??0)||b.date.localeCompare(a.date));
  }
  // Re-run the same secondary traffic check with just the selected saved date
  // hypothetically included. Never modify the actual settings or peer exclusions.
@@ -1252,9 +1270,10 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
   for(const label of $$('[data-exclusion-assessment]',fold)){
    const result=savedExclusionAssessment(label.dataset.exclusionAssessment,cache,excluded);
    label.textContent=result.priority===2?'Would recommend exclusion':result.priority>=0?'Would flag for review':result.priority===-1?'Would not flag':result.level;
+   if(Number.isFinite(result.score))label.textContent+=' · '+result.score+'/100';
    label.className='exclusion-assessment-label '+(result.priority===2?'recommend':result.priority>=0?'review':result.priority===-1?'clear':'');
    const detail=$('.exclusion-assessment-detail',label.closest('details'));
-   if(detail)detail.innerHTML='<strong>Automatic assessment: '+esc(result.level)+'</strong>'+result.reasons.map(r=>'<div>'+esc(r)+'</div>').join('')+'<p class="muted tiny">Current rules, as if this date were not already excluded. Your saved exclusion is unchanged.</p>';
+   if(detail)detail.innerHTML='<strong>Automatic assessment: '+esc(result.level)+'</strong>'+exclusionScoreMarkup(result.score)+result.reasons.map(r=>'<div>'+esc(r)+'</div>').join('')+'<p class="muted tiny">Current rules, as if this date were not already excluded. Your saved decision is unchanged.</p>';
   }
  }
  function exclusionDuration(minutes){
@@ -1342,7 +1361,7 @@ let suggestedExclusionRequest=null;
 function averageExclusionSettings(){
  const days=excludedAverageDays();
  const kept=sharedPrefs?.kept_days||[];
- const reviewed='<details class="foldout exclusion-reviewed"><summary>Rejected suggestions · '+kept.length+' kept included</summary>'+ (kept.length?kept.slice().reverse().map(day=>'<div class="exclusion-reviewed-row"><details class="foldout exclusion-date" data-coverage-day="'+esc(day)+'"><summary>'+esc(day)+'</summary><div class="exclusion-date-detail"><p class="muted tiny">Open to view recording coverage.</p></div></details><button class="btn small" type="button" data-review-day="'+esc(day)+'">Review again</button></div>').join(''):'<p class="muted tiny">No rejected suggestions yet.</p>')+'</details>';
+ const reviewed='<details class="foldout exclusion-reviewed"><summary>Rejected suggestions · '+kept.length+' kept included</summary>'+ (kept.length?kept.slice().reverse().map(day=>'<div class="exclusion-reviewed-row"><details class="foldout exclusion-date" data-coverage-day="'+esc(day)+'"><summary>'+esc(day)+'<span class="exclusion-assessment-label" data-exclusion-assessment="'+esc(day)+'">Checking automatic assessment…</span></summary><div class="exclusion-assessment-detail muted tiny"></div><div class="exclusion-date-detail"><p class="muted tiny">Open to view recording coverage.</p></div></details><button class="btn small" type="button" data-review-day="'+esc(day)+'">Review again</button></div>').join(''):'<p class="muted tiny">No rejected suggestions yet.</p>')+'</details>';
  const list=days.map(day=>'<div class="exclusion-saved-row"><details class="foldout exclusion-date" data-coverage-day="'+esc(day)+'"><summary>'+esc(day)+'<span class="exclusion-assessment-label" data-exclusion-assessment="'+esc(day)+'">Checking automatic assessment…</span></summary><div class="exclusion-assessment-detail muted tiny"></div><div class="exclusion-date-detail"><p class="muted tiny">Open to view recording coverage.</p></div></details><button class="btn small" type="button" data-include-day="'+esc(day)+'">Include again</button></div>').join('')||'<span class="muted">All recorded dates are included.</span>';
  return '<details class="foldout" id="excludedDaysEditor" '+(excludedEditorExpanded?'open':'')+'><summary>'+days.length+' excluded date(s)</summary>'+
   '<div class="setting-actions"><input id="excludeDate" type="date" value="2026-11-09" aria-label="Date to exclude"><button class="btn" id="addExcludedDay" type="button">Exclude</button></div>'+
@@ -1373,12 +1392,12 @@ async function loadSuggestedAverageExclusions(){
   if(suggestedExclusionCache.excluded!==excludedAverageDays().join(',')){suggestedExclusionCache=null;return loadSuggestedAverageExclusions()}
   renderSavedExclusionAssessments(fold,suggestedExclusionCache);
   const candidates=coverageSuggestions(suggestedExclusionCache.coverage.days,[...excludedAverageDays(),...(sharedPrefs?.kept_days||[])],suggestedExclusionCache.traffic);
-   const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% or at least 15% traffic-weighted missing coverage is recommended. At least 5% weighted missing coverage prompts review. Combined Visits, Aircraft and Samples at least 25% below typical, with at least two metrics 20% below typical, also prompt review. Compared with nearby completed matching weekdays. Decisions are saved on the server; nothing is excluded automatically.</p>';
+   const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% or at least 15% traffic-weighted missing coverage is recommended. At least 5% weighted missing coverage prompts review. Combined Visits, Aircraft and Samples at least 25% below typical, with at least two metrics 20% below typical, also prompt review. Compared with nearby completed matching weekdays. Sorted by exclusion priority (0–100, a heuristic score, not a probability). 80–100 = recommend exclusion; 50–79 = review coverage; 25–49 = review low traffic. Decisions are saved on the server; nothing is excluded automatically.</p>';
    if(!candidates.length){
     target.innerHTML=note+'<p class="muted tiny">'+(suggestedExclusionCache.coverage.minute_data_available?'No unreviewed coverage or traffic anomalies found.':'Minute coverage unavailable; no verified coverage assessment.')+'</p>';return;
    }
-   target.innerHTML=note+'<div class="suggested-exclusions-list">'+candidates.map(x=>
-    '<div class="suggested-exclusion-row"><div class="suggested-exclusion-info"><strong>'+esc(x.date)+' · '+esc(x.level)+'</strong>'+
+   target.innerHTML=note+'<div class="suggested-exclusions-list">'+candidates.map((x,i)=>
+    '<div class="suggested-exclusion-row"><div class="suggested-exclusion-info"><strong>#'+(i+1)+' · '+esc(x.date)+' · '+esc(x.level)+'</strong>'+exclusionScoreMarkup(x.score)+
     coverageMarkup(x)+(x.traffic?'<p class="muted tiny">Flights −'+x.traffic.visitDrop+'%, observations −'+x.traffic.observationDrop+'% vs previous matching weekdays.</p>':'')+
     '<details class="foldout exclusion-date" data-coverage-day="'+esc(x.date)+'"><summary>Hourly details</summary><div class="exclusion-date-detail"></div></details></div>'+
     '<div class="exclusion-review-actions"><button class="btn small primary" type="button" data-suggest-exclude="'+esc(x.date)+'">Exclude</button><button class="btn small" type="button" data-keep-day="'+esc(x.date)+'">Don’t exclude</button></div></div>').join('')+'</div>';

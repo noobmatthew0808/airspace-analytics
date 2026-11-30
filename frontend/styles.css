@@ -490,3 +490,5 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .exclusion-review-actions{display:flex;gap:7px;flex-wrap:wrap;align-self:flex-start}.exclusion-review-actions button{white-space:nowrap}
 .exclusion-reviewed-wrap{padding:10px 14px}.exclusion-reviewed>summary{padding:10px}.exclusion-reviewed-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;padding:6px 10px}.exclusion-reviewed-row:has(.exclusion-date[open]){grid-template-columns:minmax(0,1fr)}.exclusion-reviewed>p{padding:10px}
 .exclusion-saved-row .exclusion-date>summary{display:block;overflow-wrap:normal}.exclusion-saved-row .exclusion-assessment-label{display:block}
+
+.exclusion-priority{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 8px;align-items:center;font-size:11px;margin:8px 0}.exclusion-priority strong{font-variant-numeric:tabular-nums}.exclusion-priority-track{grid-column:1/-1;height:6px;border-radius:4px;background:var(--line);overflow:hidden}.exclusion-priority-track i{display:block;height:100%;background:#d9a34e}

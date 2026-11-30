@@ -1,6 +1,6 @@
 # v1.10.55 — Combined traffic review and shared decisions
 
-- Compute Visits, Aircraft and Samples in one bounded read-only scan; normalize and combine all three equally into daily and hourly activity indexes and compare matching weekdays. Combined deficits need corroboration; recording gaps remain separate evidence. Persist Exclude and Don't exclude decisions in the local shared settings SQLite store, with a rejected-suggestions section and Review again. Refresh cross-device decisions in Settings. Preserve existing exclusions and unrelated settings.
+- Compute Visits, Aircraft and Samples in one bounded read-only scan; normalize and combine all three equally into daily and hourly activity indexes and compare matching weekdays. Combined deficits need corroboration; recording gaps remain separate evidence. Persist Exclude and Don't exclude decisions in the local shared settings SQLite store, with a rejected-suggestions section and Review again. Refresh cross-device decisions in Settings. Rank pending dates by a 0–100 heuristic exclusion-priority score, also visible on saved and rejected dates. Preserve existing exclusions and unrelated settings.
 
 # v1.10.54 — Automatic assessment of saved exclusions
 
