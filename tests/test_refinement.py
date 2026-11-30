@@ -37,6 +37,26 @@ class SharedPreferencesTests(unittest.TestCase):
         self.assertEqual([x['id'] for x in migrated['links']],['existing','phone'])
         with self.assertRaisesRegex(ValueError,'another device'):
             shared_settings.update({'action':'links','revision':third['revision'],'links':[]})
+    def test_review_decisions_persist_and_sync(self):
+        self.migrate('browser-one',['2026-11-09'],[shortcut('custom')])
+        day='2026-11-14'
+        keep=shared_settings.update({'action':'keep_day','day':day})
+        self.assertEqual(keep['kept_days'],[day])
+        self.assertNotIn(day,keep['excluded_days'])
+        fresh=self.migrate('browser-new',None,[],False)
+        self.assertEqual(fresh['kept_days'],[day])
+        stale=self.migrate('browser-old',[day],[],False)
+        self.assertNotIn(day,stale['excluded_days'])
+        self.assertEqual(shared_settings.read()['kept_days'],[day])
+        exclude=shared_settings.update({'action':'add_day','day':day})
+        self.assertIn(day,exclude['excluded_days'])
+        self.assertEqual(exclude['kept_days'],[])
+        include=shared_settings.update({'action':'keep_day','day':day})
+        self.assertNotIn(day,include['excluded_days'])
+        undo=shared_settings.update({'action':'review_day','day':day})
+        self.assertEqual(undo['kept_days'],[])
+        self.assertNotIn(day,undo['excluded_days'])
+
     def test_fresh_browser_does_not_override_shared_shortcuts(self):
         first=self.migrate('browser-one',[],[shortcut('custom')])
         later=self.migrate('browser-new',None,[shortcut('default')],False)
