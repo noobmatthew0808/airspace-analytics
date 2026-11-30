@@ -1273,14 +1273,14 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
    if(Number.isFinite(result.score))label.textContent+=' · '+result.score+'/100';
    label.className='exclusion-assessment-label '+(result.priority===2?'recommend':result.priority>=0?'review':result.priority===-1?'clear':'');
    const detail=$('.exclusion-assessment-detail',label.closest('details'));
-   if(detail)detail.innerHTML='<strong>Automatic assessment: '+esc(result.level)+'</strong>'+exclusionScoreMarkup(result.score)+result.reasons.map(r=>'<div>'+esc(r)+'</div>').join('')+'<p class="muted tiny">Current rules, as if this date were not already excluded. Your saved decision is unchanged.</p>';
+   if(detail)detail.innerHTML='<strong>Automatic assessment: '+esc(result.level)+'</strong>'+exclusionScoreMarkup(result.score)+result.reasons.map(r=>'<div>'+esc(r)+'</div>').join('');
   }
  }
  function exclusionDuration(minutes){
   return Number.isFinite(minutes)?Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'m':'Unavailable';
  }
 
- function coverageMarkup(x, hourly=false){
+ function coverageMarkup(x, hourly=false, graphsOnly=false){
   const known=Number.isFinite(x.coverage),pct=known?Math.max(0,Math.min(100,x.coverage)):0;
   let out='<div class="exclusion-stats"><span>Recording coverage</span><strong>'+(known?pct.toFixed(1)+'%':'Unavailable')+'</strong>'+
    '<span>Recorded time</span><strong>'+exclusionDuration(x.recorded)+'</strong>'+
@@ -1292,38 +1292,61 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
    return '<strong>'+label+'</strong><span>'+(Number.isFinite(v)?fmt(v):'—')+'</span><span>'+(Number.isFinite(t)?fmt(t):'—')+'</span><span>'+(change===null?'—':(change>0?'+':'')+change+'%')+'</span>';
   }).join('')+'</div>';
   const combined=combinedActivity(x,x.metric_typical);
-  out+='<p class="muted tiny"><strong>Combined daily activity: '+(combined===null?'Insufficient baseline':combined.toFixed(1)+'% of typical')+'</strong> · equal weight for Visits, Aircraft and Samples after normalization.</p>';
-  if(Number.isFinite(x.combined_weighted_missing))out+='<p class="muted tiny"><strong>Traffic-weighted missing coverage: '+x.combined_weighted_missing.toFixed(1)+'%</strong> · median of available metric estimates, not measured aircraft loss.</p>';
+  out+='<p class="muted tiny"><strong>Combined daily activity: '+(combined===null?'Insufficient baseline':combined.toFixed(1)+'% of typical')+'</strong></p>';
+  if(Number.isFinite(x.combined_weighted_missing))out+='<p class="muted tiny"><strong>Traffic-weighted missing coverage: '+x.combined_weighted_missing.toFixed(1)+'%</strong></p>';
   const peers=x.peers||[], weekday=new Date(x.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'long',timeZone:'Europe/London'});
-  out+='<p class="muted tiny">Matching '+esc(weekday)+'s (before and after): '+peers.length+' eligible weeks'+(peers.length>=2?' · typical values shown above':' · need at least 2 for a comparison')+'.</p>';
+  out+='<p class="muted tiny">Matching '+esc(weekday)+'s (before and after): '+peers.length+' eligible weeks'+(peers.length>=2?'':' · baseline unavailable')+'.</p>';
+  if(graphsOnly)out='';
   if(hourly&&peers.length&&combined!==null){
    const series=[x,...peers].map(p=>({date:p.date,value:combinedActivity(p,x.metric_typical)}));
    const max=Math.max(100,...series.map(p=>p.value??0));
    out+='<div class="exclusion-legend">Combined daily activity · 100% = typical</div><div class="exclusion-week-graph">'+series.map((p,i)=>'<div class="exclusion-week-row"><span>'+esc(p.date)+(i===0?' (selected)':'')+'</span><div><i style="width:'+100*(p.value??0)/max+'%"></i></div><strong>'+(p.value===null?'—':p.value.toFixed(1)+'%')+'</strong></div>').join('')+'</div>';
   }
   if(hourly&&x.hours?.length){
-   const hours=x.hours,keys=Object.keys(reviewMetrics);
-   const hasTypical=keys.every(m=>hours.every(h=>Number.isFinite(h.metric_typical?.[m]))&&hours.reduce((sum,h)=>sum+h.metric_typical[m],0)>0);
-   // Each metric has a separate scale; normalize by its daily hourly total
-   // before averaging, so the much larger Samples counts cannot dominate.
-   const scale=Object.fromEntries(keys.map(m=>[m,hours.reduce((sum,h)=>sum+(hasTypical?h.metric_typical[m]:(h[m]||0)),0)/hours.length]));
-   const points=hours.map(h=>({actual:combinedActivity(h,scale),typical:hasTypical?combinedActivity(h.metric_typical,scale):null}));
-   const max=Math.max(1,...points.map(h=>Math.max(h.actual??0,h.typical??0)));
-   for(const traffic of [false,true]){
-    out+='<div class="exclusion-legend">'+(traffic?'Combined hourly activity'+(hasTypical?' · teal actual, amber outline typical':' · no typical hourly baseline'):'Hourly coverage · green recorded, red missing')+'</div>';
-    if(traffic&&!points.some(h=>h.actual!==null)){out+='<p class="muted tiny">Combined profile unavailable; all three metrics need a positive normalization scale.</p>';continue}
-    out+='<div class="exclusion-hour-chart" style="--hours:'+hours.length+'" role="group" aria-label="'+(traffic?'Combined hourly activity':'Hourly recording coverage')+'">'+hours.map((h,i)=>{
-      const point=points[i],percent=traffic?100*(point.actual??0)/max:h.recorded===null?0:100*h.recorded/Math.max(1,h.expected);
-      const label=h.label+': '+(traffic?Object.entries(reviewMetrics).map(([m,n])=>n+' '+fmt(h[m])).join(', ')+'; combined '+(point.actual===null?'unavailable':point.actual.toFixed(1))+(Number.isFinite(point.typical)?'; typical '+point.typical.toFixed(1):''):h.recorded===null?'coverage unavailable':h.recorded+' of '+h.expected+' minutes recorded');
-      return '<div class="exclusion-hour" title="'+esc(label)+'" aria-label="'+esc(label)+'"><div class="exclusion-hour-track '+(traffic?'traffic':h.recorded===null?'unknown':'')+'"><i style="height:'+Math.max(0,Math.min(100,percent))+'%"></i>'+(traffic&&Number.isFinite(point.typical)?'<b class="exclusion-hour-typical" style="height:'+100*point.typical/max+'%"></b>':'')+'</div><span>'+((i%6===0||i===hours.length-1)?esc(h.label.slice(0,2)):'&nbsp;')+'</span></div>';
-     }).join('')+'</div>';
-    if(traffic)out+='<p class="muted tiny">Index: 100 = '+(hasTypical?'typical average hour':'this day’s average hour')+' for the three normalized measurements.</p>';
-   }
+   const hours=x.hours;
+   out+='<div class="exclusion-legend">Hourly coverage · green recorded, red missing</div>'+
+    '<div class="exclusion-hour-chart" style="--hours:'+hours.length+'" role="group" aria-label="Hourly recording coverage">'+hours.map((h,i)=>{
+     const percent=h.recorded===null?0:100*h.recorded/Math.max(1,h.expected);
+     const label=h.label+': '+(h.recorded===null?'coverage unavailable':h.recorded+' of '+h.expected+' minutes recorded');
+     return '<div class="exclusion-hour" title="'+esc(label)+'" aria-label="'+esc(label)+'"><div class="exclusion-hour-track '+(h.recorded===null?'unknown':'')+'"><i style="height:'+Math.max(0,Math.min(100,percent))+'%"></i></div><span>'+((i%6===0||i===hours.length-1)?esc(h.label.slice(0,2)):'&nbsp;')+'</span></div>';
+    }).join('')+'</div>';
+   out+='<div class="exclusion-hour-controls" role="group" aria-label="Hourly traffic metric">'+Object.entries({combined:'Combined',...reviewMetrics}).map(([m,label])=>'<button type="button" class="btn small'+(m==='combined'?' active':'')+'" data-exclusion-metric="'+m+'" aria-pressed="'+(m==='combined')+'">'+label+'</button>').join('')+'</div>'+
+    '<div class="exclusion-hour-profile">'+exclusionHourlyProfile(x,'combined')+'</div>';
   }
-  return out+(x.first_day?'<p class="muted tiny">First recorded day: time before installation may be missing.</p>':'')+
-   (x.partial?'<p class="muted tiny">Partial day: elapsed whole minutes only.</p>':'')+
-   (x.before_history?'<p class="muted tiny">Date predates available history.</p>':'')+
-   '<p class="muted tiny">Minute records estimate recording coverage, not guaranteed receiver uptime. Low traffic alone does not prove an outage. Daily Aircraft counts are unique; hourly counts may overlap.</p>';
+  return out+(!graphsOnly&&x.first_day?'<p class="muted tiny">First recorded day · possibly partial</p>':'')+
+   (!graphsOnly&&x.partial?'<p class="muted tiny">Partial day</p>':'')+
+   (!graphsOnly&&x.before_history?'<p class="muted tiny">No recording history</p>':'');
+ }
+ function exclusionHourlyProfile(x,metric='combined'){
+  const hours=x.hours||[],keys=Object.keys(reviewMetrics);
+  if(!hours.length||!(metric==='combined'||keys.includes(metric)))return '';
+  let points;
+  if(metric==='combined'){
+   const hasTypical=keys.every(m=>hours.every(h=>Number.isFinite(h.metric_typical?.[m]))&&hours.reduce((sum,h)=>sum+h.metric_typical[m],0)>0);
+   const scale=Object.fromEntries(keys.map(m=>[m,hours.reduce((sum,h)=>sum+(hasTypical?h.metric_typical[m]:(h[m]||0)),0)/hours.length]));
+   points=hours.map(h=>({actual:combinedActivity(h,scale),typical:hasTypical?combinedActivity(h.metric_typical,scale):null}));
+  }else{
+   points=hours.map(h=>({actual:Number.isFinite(h[metric])?h[metric]:null,typical:Number.isFinite(h.metric_typical?.[metric])?h.metric_typical[metric]:null}));
+  }
+  const hasTypical=points.some(h=>Number.isFinite(h.typical)),max=Math.max(1,...points.map(h=>Math.max(h.actual??0,h.typical??0)));
+  const label=metric==='combined'?'Combined hourly activity':'Hourly '+reviewMetrics[metric];
+  const format=v=>Number.isFinite(v)?fmt(v,metric==='combined'?1:0):'—';
+  let out='<div class="exclusion-legend">'+label+'</div><div class="exclusion-profile-key"><span><i class="actual"></i> Actual</span><span><i class="typical"></i> '+(hasTypical?'Typical':'No typical baseline')+'</span></div>';
+  if(!points.some(h=>Number.isFinite(h.actual)))return out+'<p class="muted tiny">Profile unavailable</p>';
+  return out+'<div class="exclusion-hour-chart" style="--hours:'+hours.length+'" role="group" aria-label="'+esc(label)+'">'+hours.map((h,i)=>{
+   const point=points[i],description=h.label+': '+label+' '+format(point.actual)+'; typical '+format(point.typical);
+   return '<div class="exclusion-hour" title="'+esc(description)+'" aria-label="'+esc(description)+'"><div class="exclusion-hour-track traffic"><i style="height:'+100*(point.actual??0)/max+'%"></i>'+(Number.isFinite(point.typical)?'<b class="exclusion-hour-typical" style="height:'+100*point.typical/max+'%"></b>':'')+'</div><span>'+((i%6===0||i===hours.length-1)?esc(h.label.slice(0,2)):'&nbsp;')+'</span></div>';
+  }).join('')+'</div>';
+ }
+ function bindExclusionMetricControls(target,row){
+  const profile=$('.exclusion-hour-profile',target);
+  if(!profile)return;
+  const buttons=$$('[data-exclusion-metric]',target);
+  for(const btn of buttons)btn.onclick=()=>{
+   const metric=btn.dataset.exclusionMetric;
+   profile.innerHTML=exclusionHourlyProfile(row,metric);
+   for(const other of buttons){const active=other===btn;other.classList.toggle('active',active);other.setAttribute('aria-pressed',String(active))}
+  };
  }
  async function exclusionCoverageRequest(params={}){
   for(let attempt=0;;attempt++){
@@ -1338,7 +1361,8 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
   try{
    const result=await exclusionCoverageRequest({date:day});
    const row=result.days?.[0];if(!row)throw Error('No history available for this date');
-   target.innerHTML=coverageMarkup(row,true)+'<p class="muted tiny exclusion-monitor">Checking monitoring history…</p>';
+   target.innerHTML=coverageMarkup(row,true,!!details.closest('.suggested-exclusion-row'))+'<p class="muted tiny exclusion-monitor">Checking monitoring…</p>';
+   bindExclusionMetricControls(target,row);
    target.dataset.loaded='yes';
    const monitor=$('.exclusion-monitor',target);
    try{
@@ -1349,8 +1373,8 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
      return {name:c.name,minutes:Math.ceil(Math.max(0,Math.min(row.end,end)-Math.max(row.start,start))/60)};
     }).filter(o=>o.minutes>0));
     monitor.textContent=overlaps.length?'Monitoring overlaps: '+overlaps.map(o=>o.name+' '+exclusionDuration(o.minutes)).join(' · '):
-     health.error||!checks.length||checks.some(c=>c.history_error||c.status==='not_found')?'Monitoring history unavailable or incomplete.':'No overlapping outage in available monitoring history; this does not prove uptime.';
-   }catch{monitor.textContent='Monitoring history unavailable; local coverage is still shown.'}
+     health.error||!checks.length||checks.some(c=>c.history_error||c.status==='not_found')?'Monitoring history incomplete':'No logged outage';
+   }catch{monitor.textContent='Monitoring unavailable'}
   }catch(e){target.innerHTML='<p class="muted tiny">'+esc(e.message)+'</p><button class="btn small" type="button">Retry</button>';$('button',target).onclick=()=>loadExclusionDate(details)}
   finally{delete target.dataset.loading}
  }
@@ -1366,7 +1390,7 @@ function averageExclusionSettings(){
  return '<details class="foldout" id="excludedDaysEditor" '+(excludedEditorExpanded?'open':'')+'><summary>'+days.length+' excluded date(s)</summary>'+
   '<div class="setting-actions"><input id="excludeDate" type="date" value="2026-11-09" aria-label="Date to exclude"><button class="btn" id="addExcludedDay" type="button">Exclude</button></div>'+
   '<div id="excludedDaysList">'+list+'</div>'+
-  '<small class="muted">Affects weekday/hour averages on all devices. Aerodrome data stays unchanged.</small>'+
+  '<small class="muted">Averages only · synced across devices</small>'+
   '<section class="suggested-exclusions" aria-label="Suggested dates to exclude"><div class="suggested-exclusions-head"><strong>Suggested dates to exclude</strong><small class="muted">Review only · never automatic</small></div>'+
   '<div id="suggestedExclusions" aria-live="polite"><p class="muted tiny">Open this section to check for unusually low data.</p></div></section><div class="exclusion-reviewed-wrap">'+reviewed+'</div></details>';
 }
@@ -1392,9 +1416,9 @@ async function loadSuggestedAverageExclusions(){
   if(suggestedExclusionCache.excluded!==excludedAverageDays().join(',')){suggestedExclusionCache=null;return loadSuggestedAverageExclusions()}
   renderSavedExclusionAssessments(fold,suggestedExclusionCache);
   const candidates=coverageSuggestions(suggestedExclusionCache.coverage.days,[...excludedAverageDays(),...(sharedPrefs?.kept_days||[])],suggestedExclusionCache.traffic);
-   const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% or at least 15% traffic-weighted missing coverage is recommended. At least 5% weighted missing coverage prompts review. Combined Visits, Aircraft and Samples at least 25% below typical, with at least two metrics 20% below typical, also prompt review. Compared with nearby completed matching weekdays. Sorted by exclusion priority (0–100, a heuristic score, not a probability). 80–100 = recommend exclusion; 50–79 = review coverage; 25–49 = review low traffic. Decisions are saved on the server; nothing is excluded automatically.</p>';
+   const note='<p class="muted tiny">Last 90 days · priority score, not a probability</p>';
    if(!candidates.length){
-    target.innerHTML=note+'<p class="muted tiny">'+(suggestedExclusionCache.coverage.minute_data_available?'No unreviewed coverage or traffic anomalies found.':'Minute coverage unavailable; no verified coverage assessment.')+'</p>';return;
+    target.innerHTML=note+'<p class="muted tiny">'+(suggestedExclusionCache.coverage.minute_data_available?'No pending suggestions.':'Coverage unavailable.')+'</p>';return;
    }
    target.innerHTML=note+'<div class="suggested-exclusions-list">'+candidates.map((x,i)=>
     '<div class="suggested-exclusion-row"><div class="suggested-exclusion-info"><strong>#'+(i+1)+' · '+esc(x.date)+' · '+esc(x.level)+'</strong>'+exclusionScoreMarkup(x.score)+

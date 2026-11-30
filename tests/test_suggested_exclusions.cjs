@@ -92,3 +92,16 @@ assert(ranked.every(x=>x.score>=0&&x.score<=100));
 assert.equal(savedExclusionAssessment(excluded[0],cache,excluded).score,exclusionAssessment(manuallySaved[0]).score);
 assert.equal(exclusionAssessment(row('2026-11-20',100,0)).score,0);
 assert(js.includes('Exclusion priority')&&js.includes('not a probability'));
+
+// Graph view changes must not affect the combined assessment or request new data.
+const graphCode=js.slice(begin,end)+';return {coverageMarkup,exclusionHourlyProfile,bindExclusionMetricControls};';
+const graphTarget={innerHTML:''};
+const buttons=['combined','flights','aircraft','observations'].map(metric=>({dataset:{exclusionMetric:metric},classList:{toggle(){}},setAttribute(k,v){this[k]=v}}));
+const ui=new Function('esc','fmt','$','$$',graphCode)(String,String,()=>graphTarget,()=>buttons);
+const graphRow={date:'2026-11-14',coverage:90,expected:1440,recorded:1296,longest_gap:24,flights:200,aircraft:100,observations:10000,metric_typical:{flights:200,aircraft:100,observations:10000},hours:[{label:'00:00 GMT',recorded:30,expected:60,flights:10,aircraft:5,observations:500,metric_typical:{flights:20,aircraft:10,observations:1000}},{label:'01:00 GMT',recorded:60,expected:60,flights:20,aircraft:10,observations:1000,metric_typical:{flights:20,aircraft:10,observations:1000}}]};
+const html=ui.coverageMarkup(graphRow,true);
+for(const metric of ['combined','flights','aircraft','observations'])assert(html.includes('data-exclusion-metric="'+metric+'"'));
+assert(!ui.coverageMarkup(graphRow,true,true).includes('exclusion-metric-table'));
+ui.bindExclusionMetricControls({},graphRow);
+for(const [i,label] of ['Combined hourly activity','Hourly Visits','Hourly Aircraft','Hourly Samples'].entries()){buttons[i].onclick();assert(graphTarget.innerHTML.includes(label));assert(graphTarget.innerHTML.includes('exclusion-hour-typical'));assert.equal(buttons[i]['aria-pressed'],'true');assert.equal(buttons.filter(b=>b['aria-pressed']==='true').length,1)}
+const missing=ui.exclusionHourlyProfile({...graphRow,hours:[{label:'00:00 GMT',flights:0}]},'flights');assert(missing.includes('No typical baseline'));assert(!missing.includes('class="exclusion-hour-typical"'));
