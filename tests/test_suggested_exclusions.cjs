@@ -36,15 +36,14 @@ assert.equal(suggest(visits,observations,first,low).length,0,
 assert.equal(suggest(visits.slice(0,7),observations.slice(0,7),first,today).length,0,
  'Do not guess from less than a week of earlier recorded days');
 assert(js.includes('data-suggest-exclude='),'Add button must be rendered');
-assert(js.includes("setExcludedAverageDays([...excluded,day]);"),
+assert(js.includes("writeShared({action:'add_day',day})"),
  'Only the user-selected Add handler should mutate excluded days');
 assert(js.includes("excludedFold.addEventListener('toggle'"),'Suggestions load only on opening exclusions');
-assert(js.includes("const observations=await daily('observations')"),
- 'Stats must be based on actual observations, not only aircraft counts');
+assert(js.includes("metric_typical")&&js.includes("reviewMetrics"),
+ 'Stats must compare all three real metrics');
 console.log('Suggested excluded days: 12 deterministic browser checks passed.');
 
-assert(js.includes("const visits=await daily('flights')"));
-assert(js.includes('already processing another analysis'));
+assert(js.includes("const coverage=await exclusionCoverageRequest()"));
 
 const {coverageSuggestions:coverage,exclusionAssessment,savedExclusionAssessment}=new Function(js.slice(begin,end)+';return {coverageSuggestions,exclusionAssessment,savedExclusionAssessment};')();
 const row=(date,pct,gap,extra={})=>({date,coverage:pct,longest_gap:gap,...extra});
@@ -53,7 +52,7 @@ assert.deepEqual(coverage(rows).map(x=>x.date),['2026-11-12','2026-11-15','2026-
 assert.deepEqual(coverage(rows,['2026-11-12']).map(x=>x.date),['2026-11-15','2026-11-11','2026-11-13']);
 assert.equal(coverage(rows,[],[{date:'2026-11-10'}]).at(-1).level,'Review low traffic');
 assert.equal(coverage([row('2026-11-18',100,0,{typical:100,observations:50})])[0].level,'Review low traffic');
-assert(js.includes('data-coverage-day')&&js.includes('Hourly observations')&&js.includes('exclusion-coverage'));
+assert(js.includes('data-coverage-day')&&js.includes('Combined hourly activity')&&js.includes('exclusion-coverage'));
 
 assert.equal(coverage([row('2026-11-19',92,30,{traffic_weighted_missing:18})])[0].level,'Recommend exclusion');
 assert.equal(coverage([row('2026-11-20',96,15,{traffic_weighted_missing:6})])[0].level,'Review coverage');
@@ -78,3 +77,10 @@ assert.equal(exclusionAssessment(row('2026-11-13',100,0,{partial:true})).level,'
 const trafficCache={coverage:{days:[row(low,100,0)]},trafficInputs:{visits,observations,first,today,bad:[]}};
 assert.equal(savedExclusionAssessment(low,trafficCache,[low]).level,'Review low traffic');
 assert(js.includes('data-exclusion-assessment')&&js.includes('Would recommend exclusion')&&js.includes('Would not flag'));
+
+const combined=new Function(js.slice(begin,end)+';return combinedActivity;')();
+assert.equal(combined({flights:50,aircraft:50,observations:50000},{flights:100,aircraft:100,observations:100000}),50);
+assert.equal(combined({flights:50,aircraft:50},{flights:100,aircraft:100,observations:100000}),null);
+assert.equal(exclusionAssessment(row('2026-11-20',100,0,{flights:60,aircraft:60,observations:100,metric_typical:{flights:100,aircraft:100,observations:100}})).level,'Review low traffic');
+assert.equal(exclusionAssessment(row('2026-11-20',100,0,{flights:100,aircraft:100,observations:20,metric_typical:{flights:100,aircraft:100,observations:100}})).level,'No flag');
+assert(js.includes('data-keep-day')&&js.includes('data-review-day')&&js.includes('kept_days')&&js.includes('syncExclusionPanel'));

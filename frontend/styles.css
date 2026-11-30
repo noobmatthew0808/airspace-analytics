@@ -483,3 +483,10 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .exclusion-assessment-detail{padding:10px 10px 0;line-height:1.5}
 .exclusion-assessment-detail:empty{display:none}
 .exclusion-assessment-detail strong{display:block;margin-bottom:4px;color:var(--text)}
+
+/* Combined exclusion review and shared decisions. */
+.exclusion-metric-table{display:grid;grid-template-columns:minmax(0,1fr) repeat(3,minmax(0,1fr));gap:5px;font-size:11px;margin:12px 0;font-variant-numeric:tabular-nums}
+.exclusion-metric-table>span{text-align:right;overflow-wrap:anywhere}.exclusion-metric-table>span:first-child{text-align:left}
+.exclusion-review-actions{display:flex;gap:7px;flex-wrap:wrap;align-self:flex-start}.exclusion-review-actions button{white-space:nowrap}
+.exclusion-reviewed-wrap{padding:10px 14px}.exclusion-reviewed>summary{padding:10px}.exclusion-reviewed-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:start;gap:8px;padding:6px 10px}.exclusion-reviewed-row:has(.exclusion-date[open]){grid-template-columns:minmax(0,1fr)}.exclusion-reviewed>p{padding:10px}
+.exclusion-saved-row .exclusion-date>summary{display:block;overflow-wrap:normal}.exclusion-saved-row .exclusion-assessment-label{display:block}
