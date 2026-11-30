@@ -1,3 +1,7 @@
+# v1.10.53 — Traffic-weighted exclusion review
+
+- Compare historical dates with up to eight nearest completed matching weekdays before and after the selected date. Show expected hourly observations alongside actuals, estimate traffic-weighted missing coverage, and recommend severe first-day gaps for manual review. Use only sufficiently recorded, non-excluded peers; require two peers and omit ambiguous DST-hour profiles. No change to stored exclusions, averaging logic or feeder services.
+
 # v1.10.52 — Recording coverage and exclusion review
 
 - Prioritise minute coverage and long gaps, including entirely missing days. Compare observations with the median of up to eight earlier matching weekdays with at least 95% coverage, excluding manually excluded days. Expand existing and suggested dates for coverage, hourly graphs, same-weekday history and available monitoring overlaps. Preserve manual approval, stored settings and read-only Aerodrome access.

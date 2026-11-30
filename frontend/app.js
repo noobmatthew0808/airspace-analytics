@@ -1207,15 +1207,16 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
 
  function coverageSuggestions(rows, excluded=[], traffic=[]) {
   const ignored=new Set(excluded), byDate=new Map(traffic.map(x=>[x.date,x]));
-  return rows.filter(x=>!ignored.has(x.date)&&!x.partial&&!x.before_history&&!x.first_day)
+  return rows.filter(x=>!ignored.has(x.date)&&!x.partial&&!x.before_history&&(!x.first_day||(Number.isFinite(x.coverage)&&x.coverage<85)))
    .map(x=>{
     const low=byDate.get(x.date), known=Number.isFinite(x.coverage);
-    const severe=known&&x.coverage<85, review=known&&(x.coverage<95||x.longest_gap>=60);
+    const weighted=Number.isFinite(x.traffic_weighted_missing)?x.traffic_weighted_missing:0;
+    const severe=known&&(x.coverage<85||weighted>=15), review=known&&(x.coverage<95||x.longest_gap>=60||weighted>=5);
     const unusual=Number.isFinite(x.typical)&&x.typical>0&&x.observations<=x.typical*0.65;
     if(!review&&!low&&!unusual)return null;
     return {...x,traffic:low||null,level:severe?'Recommend exclusion':review?'Review coverage':'Review low traffic',
      priority:severe?2:review?1:0};
-   }).filter(Boolean).sort((a,b)=>b.priority-a.priority||(a.coverage??101)-(b.coverage??101)||b.date.localeCompare(a.date));
+   }).filter(Boolean).sort((a,b)=>b.priority-a.priority||Math.max(100-(b.coverage??100),b.traffic_weighted_missing??0)-Math.max(100-(a.coverage??100),a.traffic_weighted_missing??0)||b.date.localeCompare(a.date));
  }
  function exclusionDuration(minutes){
   return Number.isFinite(minutes)?Math.floor(minutes/60)+'h '+String(minutes%60).padStart(2,'0')+'m':'Unavailable';
@@ -1227,21 +1228,23 @@ function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecord
    '<span>Missing minute records</span><strong>'+exclusionDuration(known?x.expected-x.recorded:null)+'</strong>'+
    '<span>Longest recording gap</span><strong>'+exclusionDuration(x.longest_gap)+'</strong>'+
    '<span>Aircraft observations</span><strong>'+fmt(x.observations)+'</strong></div>';
+  if(Number.isFinite(x.traffic_weighted_missing))out+='<p class="muted tiny"><strong>Traffic-weighted missing coverage: '+x.traffic_weighted_missing.toFixed(1)+'%</strong> · estimated share of typical observations exposed to missing recording time, not a measured aircraft loss.</p>';
   if(known)out+='<div class="exclusion-coverage-bar" role="img" aria-label="'+esc(pct+' percent recorded')+'"><i style="width:'+pct+'%"></i></div>';
   const peers=x.peers||[], weekday=new Date(x.date+'T12:00:00Z').toLocaleDateString('en-GB',{weekday:'long',timeZone:'Europe/London'});
-  out+='<p class="muted tiny">Previous '+esc(weekday)+'s: '+peers.length+' eligible weeks'+(Number.isFinite(x.typical)?' · typical '+fmt(x.typical)+' observations'+(x.typical>0?' · '+Math.round((x.observations/x.typical-1)*100)+'% vs typical':''):' · need at least 2 for a comparison')+'.</p>';
+  out+='<p class="muted tiny">Matching '+esc(weekday)+'s (before and after): '+peers.length+' eligible weeks'+(Number.isFinite(x.typical)?' · typical '+fmt(x.typical)+' observations'+(x.typical>0?' · '+Math.round((x.observations/x.typical-1)*100)+'% vs typical':''):' · need at least 2 for a comparison')+'.</p>';
   if(hourly&&peers.length){
    const max=Math.max(1,x.observations,...peers.map(p=>p.observations));
    out+='<div class="exclusion-week-graph">'+[{date:x.date,observations:x.observations},...peers].map((p,i)=>'<div class="exclusion-week-row"><span>'+esc(p.date)+(i===0?' (selected)':'')+'</span><div><i style="width:'+100*p.observations/max+'%"></i></div><strong>'+fmt(p.observations)+'</strong></div>').join('')+'</div>';
   }
   if(hourly&&x.hours?.length){
-   const max=Math.max(1,...x.hours.map(h=>h.observations));
+   const max=Math.max(1,...x.hours.map(h=>Math.max(h.observations,h.typical??0)));
+   const hasTypical=x.hours.some(h=>Number.isFinite(h.typical));
    for(const traffic of [false,true]){
-    out+='<div class="exclusion-legend">'+(traffic?'Hourly observations':'Hourly coverage · green recorded, red missing')+'</div>'+
+    out+='<div class="exclusion-legend">'+(traffic?'Hourly observations'+(hasTypical?' · teal actual, amber outline typical':''):'Hourly coverage · green recorded, red missing')+'</div>'+
      '<div class="exclusion-hour-chart" style="--hours:'+x.hours.length+'" role="group" aria-label="'+(traffic?'Hourly aircraft observations':'Hourly recording coverage')+'">'+x.hours.map((h,i)=>{
       const percent=traffic?100*h.observations/max:h.recorded===null?0:100*h.recorded/Math.max(1,h.expected);
-      const label=h.label+': '+(traffic?fmt(h.observations)+' observations':h.recorded===null?'coverage unavailable':h.recorded+' of '+h.expected+' minutes recorded');
-      return '<div class="exclusion-hour" title="'+esc(label)+'" aria-label="'+esc(label)+'"><div class="exclusion-hour-track '+(traffic?'traffic':h.recorded===null?'unknown':'')+'"><i style="height:'+Math.max(0,Math.min(100,percent))+'%"></i></div><span>'+((i%6===0||i===x.hours.length-1)?esc(h.label.slice(0,2)):'&nbsp;')+'</span></div>';
+      const label=h.label+': '+(traffic?fmt(h.observations)+' observations'+(Number.isFinite(h.typical)?'; typical '+fmt(h.typical):''):h.recorded===null?'coverage unavailable':h.recorded+' of '+h.expected+' minutes recorded');
+      return '<div class="exclusion-hour" title="'+esc(label)+'" aria-label="'+esc(label)+'"><div class="exclusion-hour-track '+(traffic?'traffic':h.recorded===null?'unknown':'')+'"><i style="height:'+Math.max(0,Math.min(100,percent))+'%"></i>'+(traffic&&Number.isFinite(h.typical)?'<b class="exclusion-hour-typical" style="height:'+100*h.typical/max+'%"></b>':'')+'</div><span>'+((i%6===0||i===x.hours.length-1)?esc(h.label.slice(0,2)):'&nbsp;')+'</span></div>';
      }).join('')+'</div>';
    }
   }
@@ -1329,7 +1332,7 @@ async function loadSuggestedAverageExclusions(){
   }
   if(currentPage!=='settings'||$('#excludedDaysEditor')!==fold||!fold.open)return;
   const candidates=coverageSuggestions(suggestedExclusionCache.coverage.days,excludedAverageDays(),suggestedExclusionCache.traffic);
-   const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% is recommended. Traffic compares previous matching weekdays only, using well-recorded non-excluded days. Nothing is excluded automatically.</p>';
+   const note='<p class="muted tiny">Last 90 completed days · below 95% coverage or a 60-minute gap is reviewed; below 85% or at least 15% traffic-weighted missing coverage is recommended. At least 5% weighted missing coverage prompts review. Traffic compares nearby completed matching weekdays, using well-recorded non-excluded days. Nothing is excluded automatically.</p>';
    if(!candidates.length){
     target.innerHTML=note+'<p class="muted tiny">'+(suggestedExclusionCache.coverage.minute_data_available?'No coverage or traffic anomalies found.':'Minute coverage unavailable; no verified coverage assessment.')+'</p>';return;
    }

@@ -49,8 +49,12 @@ assert(js.includes('already processing another analysis'));
 const coverage=new Function(js.slice(js.indexOf('function coverageSuggestions('),js.indexOf('function exclusionDuration('))+';return coverageSuggestions;')();
 const row=(date,pct,gap,extra={})=>({date,coverage:pct,longest_gap:gap,...extra});
 const rows=[row('2026-11-10',100,0),row('2026-11-11',83.33,240),row('2026-11-12',0,1440),row('2026-11-13',98,60),row('2026-11-14',null,null),row('2026-11-15',20,400,{first_day:true}),row('2026-11-16',20,400,{partial:true})];
-assert.deepEqual(coverage(rows).map(x=>x.date),['2026-11-12','2026-11-11','2026-11-13']);
-assert.deepEqual(coverage(rows,['2026-11-12']).map(x=>x.date),['2026-11-11','2026-11-13']);
+assert.deepEqual(coverage(rows).map(x=>x.date),['2026-11-12','2026-11-15','2026-11-11','2026-11-13']);
+assert.deepEqual(coverage(rows,['2026-11-12']).map(x=>x.date),['2026-11-15','2026-11-11','2026-11-13']);
 assert.equal(coverage(rows,[],[{date:'2026-11-10'}]).at(-1).level,'Review low traffic');
 assert.equal(coverage([row('2026-11-18',100,0,{typical:100,observations:50})])[0].level,'Review low traffic');
 assert(js.includes('data-coverage-day')&&js.includes('Hourly observations')&&js.includes('exclusion-coverage'));
+
+assert.equal(coverage([row('2026-11-19',92,30,{traffic_weighted_missing:18})])[0].level,'Recommend exclusion');
+assert.equal(coverage([row('2026-11-20',96,15,{traffic_weighted_missing:6})])[0].level,'Review coverage');
+assert.equal(coverage([row('2026-11-21',100,0,{traffic_weighted_missing:0})]).length,0);
