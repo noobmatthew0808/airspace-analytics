@@ -154,6 +154,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/overview': return self.send_json(data.overview())
         if path=='/api/filters': return self.send_json(data.filter_options())
         if path=='/api/analytics': return self.send_json(data.analyze(q))
+        if path=='/api/exclusion-coverage': return self.send_json(data.exclusion_coverage(q))
         if path=='/api/patterns': return self.send_json(data.patterns(q))
         if path=='/api/compare': return self.send_json(data.compare(q))
         if path=='/api/aircraft': return self.send_json({'items':data.aircraft_search(q.get('q',''),int(q.get('limit','40')))})

@@ -442,3 +442,29 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .network-event span{color:var(--muted)}
 
 .settings-network-section{margin:0 0 16px;min-width:0}.settings-network-section h2{font-size:15px;margin:0 0 8px}.network-switch-buttons{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}.network-setup{display:block;white-space:normal;overflow-wrap:anywhere;font-size:11px}.network-panel #wifiControl{border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+
+/* Recording coverage in the exclusions settings only. */
+.exclusion-saved-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:start;margin:8px 0}
+.exclusion-saved-row>button{margin-top:5px}
+.exclusion-date{min-width:0}
+.exclusion-date>summary{padding:10px;cursor:pointer}
+.exclusion-date-detail{padding:10px;min-width:0}
+.exclusion-saved-row:has(.exclusion-date[open]){grid-template-columns:minmax(0,1fr)}
+.exclusion-saved-row:has(.exclusion-date[open])>button{justify-self:end;margin:0}
+.exclusion-stats{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 10px;font-size:12px;margin:8px 0}
+.exclusion-stats strong{text-align:right;font-variant-numeric:tabular-nums}
+.exclusion-coverage-bar{height:10px;background:#b54747;border-radius:5px;overflow:hidden;margin:8px 0}
+.exclusion-coverage-bar i{display:block;height:100%;background:#249568}
+.exclusion-legend{font-size:11px;margin:12px 0 4px}
+.exclusion-hour-chart{display:grid;grid-template-columns:repeat(var(--hours),minmax(0,1fr));gap:2px;min-width:0}
+.exclusion-hour{min-width:0;text-align:center;font-size:9px}
+.exclusion-hour-track{display:flex;align-items:end;height:65px;background:#b54747;border-radius:2px;overflow:hidden}
+.exclusion-hour-track i{display:block;background:#249568;width:100%}
+.exclusion-hour-track.traffic,.exclusion-hour-track.unknown{background:var(--line)}
+.exclusion-hour-track.traffic i{background:var(--aqua)}
+.suggested-exclusion-info{width:100%}
+.exclusion-week-graph{display:grid;gap:5px;margin:8px 0}
+.exclusion-week-row{display:grid;grid-template-columns:minmax(90px,auto) minmax(20px,1fr) auto;gap:6px;align-items:center;font-size:10px}
+.exclusion-week-row>div{height:9px;background:var(--line);border-radius:3px;overflow:hidden}
+.exclusion-week-row i{display:block;height:100%;background:var(--aqua)}
+.exclusion-week-row:first-child i{background:#d78a36}

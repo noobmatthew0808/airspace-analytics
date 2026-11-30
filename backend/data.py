@@ -815,6 +815,94 @@ def compare(args: dict[str,str]) -> dict:
         'interpretation':'Comparison periods may have different data availability; below 50% historical minute-sample coverage, a percentage change is not shown.'}
 
 
+def exclusion_coverage(args: dict[str, str]) -> dict:
+    """Read-only coverage for completed UK days or an individual date."""
+    today = datetime.now(UK).date()
+    requested = args.get('date', '')
+    excluded = excluded_dates_from_args(args.get('exclude_days', ''))
+    if requested:
+        try:
+            selected = datetime.strptime(requested, '%Y-%m-%d').date()
+            if selected.isoformat() != requested or selected > today:
+                raise ValueError()
+        except ValueError:
+            raise DataError('Choose a valid calendar date.')
+        start_day, end_day = selected - timedelta(days=56), selected + timedelta(days=1)
+    else:
+        start_day, end_day = today - timedelta(days=146), today
+    def midnight(day):
+        return int(datetime.combine(day, datetime.min.time(), UK).timestamp())
+    start, end = midnight(start_day), midnight(end_day)
+    limit = min(end, int(datetime.now(UTC).timestamp()) // 60 * 60)
+    if not _DB_SEM.acquire(timeout=0.2):
+        raise DataError('An analysis is already running. Please try again shortly.')
+    try:
+        with closing(connection()) as db:
+            deadline = monotonic() + 14
+            db.set_progress_handler(lambda: int(monotonic() > deadline), 15000)
+            first_min = db.execute('SELECT MIN(minute_bucket) FROM concurrent_minute').fetchone()[0]
+            first_hour = db.execute('SELECT MIN(hour_bucket) FROM sightings_hourly').fetchone()[0]
+            first = min((v for v in (first_min, first_hour) if v is not None), default=None)
+            samples = {int(r[0]) for r in db.execute(
+                'SELECT minute_bucket FROM concurrent_minute WHERE minute_bucket >= ? AND minute_bucket < ?',
+                (start, limit))}
+            observations = {int(r[0]): int(r[1] or 0) for r in db.execute(
+                'SELECT hour_bucket, SUM(sighting_count) FROM sightings_hourly WHERE hour_bucket >= ? AND hour_bucket < ? GROUP BY hour_bucket',
+                (start, limit))}
+    except sqlite3.OperationalError as exc:
+        raise DataError('Could not read recording coverage: ' + str(exc)) from exc
+    finally:
+        _DB_SEM.release()
+    first_day = datetime.fromtimestamp(first, UK).date() if first is not None else None
+    rows, history = [], {}
+    day = start_day
+    while day < end_day:
+        begin, finish = midnight(day), midnight(day + timedelta(days=1))
+        stop = min(finish, limit)
+        if day == end_day-timedelta(days=1) and requested or (first_day is not None and day >= first_day):
+            expected = max(0, (stop-begin)//60)
+            known = first_min is not None and first_day is not None and day >= first_day and expected > 0
+            recorded = longest = gap = 0
+            hours = []
+            for hour in range(begin, stop, 3600):
+                hour_end = min(stop, hour+3600)
+                count = 0
+                for minute in range(hour, hour_end, 60):
+                    if minute in samples:
+                        count += 1
+                        gap = 0
+                    else:
+                        gap += 1
+                        longest = max(longest, gap)
+                recorded += count
+                hours.append({'label':datetime.fromtimestamp(hour, UK).strftime('%H:%M %Z'),
+                              'expected':(hour_end-hour)//60, 'recorded':count if known else None,
+                              'observations':observations.get(hour, 0)})
+            row = {'date':day.isoformat(), 'start':begin, 'end':stop, 'expected':expected,
+                   'recorded':recorded if known else None,
+                   'coverage':round(100*recorded/expected, 2) if known else None,
+                   'longest_gap':longest if known else None,
+                   'observations':sum(h['observations'] for h in hours),
+                   'first_day':day == first_day, 'partial':stop < finish,
+                   'before_history':first_day is None or day < first_day}
+            peers = [history.get(day-timedelta(days=7*i)) for i in range(1,9)]
+            peers = [p for p in peers if p and p['date'] not in excluded and not p['first_day']
+                     and p['coverage'] is not None and p['coverage'] >= 95 and p['longest_gap'] < 60]
+            row['peers'] = [{'date':p['date'], 'observations':p['observations'], 'coverage':p['coverage']} for p in peers]
+            values = sorted(p['observations'] for p in peers)
+            n = len(values)
+            row['typical'] = (values[n//2] if n%2 else (values[n//2-1]+values[n//2])/2) if n>=2 else None
+            history[day] = row
+            if requested and day == selected:
+                row['hours'] = hours
+                rows.append(row)
+            elif not requested and day >= today-timedelta(days=90):
+                rows.append(row)
+        day += timedelta(days=1)
+    return {'days':rows, 'first_date':first_day.isoformat() if first_day else None,
+            'minute_data_available':first_min is not None}
+
+
 def excluded_dates_from_args(raw: str) -> frozenset[str]:
     """Validate browser-only presentation overrides; never modify Aerodrome."""
     if not raw:
