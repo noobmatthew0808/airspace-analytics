@@ -474,3 +474,12 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .exclusion-hour-typical{position:absolute;bottom:0;left:0;right:0;border:1px solid #e4a14d;border-radius:2px;pointer-events:none;box-sizing:border-box}
 .exclusion-week-row{grid-template-columns:clamp(98px,34%,155px) minmax(20px,1fr) 65px}
 .exclusion-week-row>strong{text-align:right;font-variant-numeric:tabular-nums}
+
+/* Counterfactual automatic assessment of saved exclusions. */
+.exclusion-assessment-label{display:block;font-size:11px;font-weight:600;color:var(--muted);margin-top:4px;line-height:1.35;overflow-wrap:anywhere}
+.exclusion-assessment-label.recommend{color:#e57575}
+.exclusion-assessment-label.review{color:#dba24e}
+.exclusion-assessment-label.clear{color:#48bb91}
+.exclusion-assessment-detail{padding:10px 10px 0;line-height:1.5}
+.exclusion-assessment-detail:empty{display:none}
+.exclusion-assessment-detail strong{display:block;margin-bottom:4px;color:var(--text)}

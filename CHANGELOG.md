@@ -1,3 +1,7 @@
+# v1.10.54 — Automatic assessment of saved exclusions
+
+- Display whether each excluded date would be recommended, flagged for review, not flagged or not assessable under the current rules, with the exact reasons in its expandable detail. Reuse the same suggestion logic and hypothetical secondary traffic check without changing stored exclusions. Clearly identify dates outside the automatic review window or missing evidence.
+
 # v1.10.53 — Traffic-weighted exclusion review
 
 - Compare historical dates with up to eight nearest completed matching weekdays before and after the selected date. Show expected hourly observations alongside actuals, estimate traffic-weighted missing coverage, and recommend severe first-day gaps for manual review. Use only sufficiently recorded, non-excluded peers; require two peers and omit ambiguous DST-hour profiles. No change to stored exclusions, averaging logic or feeder services.

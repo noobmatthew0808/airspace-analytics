@@ -46,7 +46,7 @@ console.log('Suggested excluded days: 12 deterministic browser checks passed.');
 assert(js.includes("const visits=await daily('flights')"));
 assert(js.includes('already processing another analysis'));
 
-const coverage=new Function(js.slice(js.indexOf('function coverageSuggestions('),js.indexOf('function exclusionDuration('))+';return coverageSuggestions;')();
+const {coverageSuggestions:coverage,exclusionAssessment,savedExclusionAssessment}=new Function(js.slice(begin,end)+';return {coverageSuggestions,exclusionAssessment,savedExclusionAssessment};')();
 const row=(date,pct,gap,extra={})=>({date,coverage:pct,longest_gap:gap,...extra});
 const rows=[row('2026-11-10',100,0),row('2026-11-11',83.33,240),row('2026-11-12',0,1440),row('2026-11-13',98,60),row('2026-11-14',null,null),row('2026-11-15',20,400,{first_day:true}),row('2026-11-16',20,400,{partial:true})];
 assert.deepEqual(coverage(rows).map(x=>x.date),['2026-11-12','2026-11-15','2026-11-11','2026-11-13']);
@@ -58,3 +58,23 @@ assert(js.includes('data-coverage-day')&&js.includes('Hourly observations')&&js.
 assert.equal(coverage([row('2026-11-19',92,30,{traffic_weighted_missing:18})])[0].level,'Recommend exclusion');
 assert.equal(coverage([row('2026-11-20',96,15,{traffic_weighted_missing:6})])[0].level,'Review coverage');
 assert.equal(coverage([row('2026-11-21',100,0,{traffic_weighted_missing:0})]).length,0);
+
+const manuallySaved=[row('2026-11-09',21.9,1124,{first_day:true}),row('2026-11-17',84.1,181),row('2026-11-18',100,0,{typical:100,observations:100}),row('2026-11-19',null,null)];
+const cache={coverage:{days:manuallySaved},trafficInputs:{visits:[],observations:[],first:'2026-11-09',today:'2026-11-30',bad:[]}};
+const excluded=manuallySaved.map(x=>x.date);
+assert.equal(coverage(manuallySaved,excluded).length,0);
+for(const day of excluded.slice(0,2)){
+ const assessment=savedExclusionAssessment(day,cache,excluded);
+ assert.equal(assessment.level,'Recommend exclusion');
+ assert.equal(assessment.level,coverage(manuallySaved,excluded.filter(d=>d!==day))[0].level);
+ assert(assessment.reasons.some(r=>r.includes('below 85')));
+}
+assert.equal(savedExclusionAssessment(excluded[2],cache,excluded).level,'No flag');
+assert.equal(savedExclusionAssessment(excluded[3],cache,excluded).level,'Assessment incomplete');
+assert.equal(savedExclusionAssessment('2025-01-01',cache,excluded).level,'Not assessed');
+assert.equal(savedExclusionAssessment(excluded[2],{...cache,trafficInputs:null},excluded).level,'Assessment incomplete');
+assert.equal(exclusionAssessment(row('2026-11-13',98,60)).level,'Review coverage');
+assert.equal(exclusionAssessment(row('2026-11-13',100,0,{partial:true})).level,'Not assessed');
+const trafficCache={coverage:{days:[row(low,100,0)]},trafficInputs:{visits,observations,first,today,bad:[]}};
+assert.equal(savedExclusionAssessment(low,trafficCache,[low]).level,'Review low traffic');
+assert(js.includes('data-exclusion-assessment')&&js.includes('Would recommend exclusion')&&js.includes('Would not flag'));
