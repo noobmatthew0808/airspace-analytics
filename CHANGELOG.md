@@ -1,3 +1,7 @@
+# v1.10.63 — Groq connection diagnostics
+
+- Identify the HTTP client explicitly and display sanitized Groq permission, authentication and Cloudflare error details. Refresh saved-key and usage indicators after connection testing. No ACARS adapter or polling changes.
+
 # v1.10.62 — Compact Flight Tracker and ACARS summaries
 
 - Add independent Groq summaries for eligible public datalink content, local fallback for unknown or private messages, persistent bounded usage and summary cache, separate per-flight ACARS notifications with historical suppression and exact LAN deep links, and private server-side key setup/test. No changes to existing ACARS provider adapters, archives, or polling. Show compact bold summaries over smaller raw text, group flights over 24 hours away, and align date/checkbox controls. No key committed. Existing provider retention restrictions remain.
