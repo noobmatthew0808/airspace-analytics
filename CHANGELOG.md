@@ -1,3 +1,7 @@
+# v1.10.57 — Flight Tracker runway and gate timings
+
+- Use FlightByte's distinct runway and gate timestamps, label take-off/landing and gate events separately, and never label a gate fallback as a runway actual. Preserve scheduled times, source information and existing saved trips. Keep confirmed higher-priority actual times from being overwritten by lower-priority updates after the temporary freshness window. Add a quota-limited timing-only recheck for paused flights up to seven days old without restarting monitoring or sending historical notifications. Add regression fixtures for U2883 and timezone/fallback cases. Other tabs, feeders, Aerodrome and updater unchanged.
+
 # v1.10.56 — Compact exclusion graphs
 
 - Shorten exclusion review text and avoid duplicated summaries in expanded suggestions. Add Combined / Visits / Aircraft / Samples hourly graph controls with actual bars and yellow typical outlines. Keep all assessment, ranking, review decisions, backend data and other pages unchanged.
