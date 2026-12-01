@@ -517,7 +517,7 @@ def _saved_acars(c,id,live):
         if fp not in found:found[fp]=m
     for row in c.execute('SELECT fingerprint,metadata FROM acars_summaries WHERE trip=? AND expires>? ORDER BY observed DESC LIMIT 500',(id,time.time())):
         if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['metadata'])
-    return sorted(found.values(),key=lambda m:m.get('timestamp',0),reverse=True)[:100]
+    return sorted(found.values(),key=lambda m:m.get('timestamp',0),reverse=True)[:500]
 
 def _attach_summaries(c,id,items):
     summaries={r['fingerprint']:r for r in c.execute('SELECT fingerprint,summary,ai_state,delivery FROM acars_summaries WHERE trip=?',(id,))}
