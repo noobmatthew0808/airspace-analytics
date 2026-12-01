@@ -1,3 +1,7 @@
+# v1.10.59 — Flight-specific ACARS sessions
+
+- Match by assigned aircraft first, otherwise the published flight identifier, not callsign text. Use absolute scheduled/actual flight windows, including overnight arrivals. Keep trip sessions isolated and display source states, limits and message counts. Provide bounded historical rechecks for recent flights, using vdlIQ archive and existing eligible sources; skip AvioADSB when its one-hour window cannot cover the flight. No new subscriptions, raw-message database or changes to other tabs. Add regression fixtures and links to public archives.
+
 # v1.10.58 — Flight Tracker airport assignments
 
 - Add AirLabs single-flight lookup alongside schedules with strict flight/date/route matching and one shared persisted free allowance. Focus FlightByte requests around departure and arrival using documented UTC timestamps; continue checking after landing for baggage and changes. Keep existing actual-runway priority and missing-value protection. Allow completed-flight detail rechecks without retrospective push alerts. Show reported gate/belt/desk coverage in diagnostics and add direct official airport-board links for LTN, LGW and TAT. No new paid APIs, exposed server, or changes to other tabs. Airport links are manual verification, not scraped data.
