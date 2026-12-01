@@ -124,3 +124,40 @@ class TrackerTests(unittest.TestCase):
             self.assertEqual(t._usage(c,'flightbyte',now),1)
             c.executemany('INSERT INTO attempts VALUES(?,?)',[('flightbyte',now)]*109)
             self.assertFalse(t._claim(c,'y','flightbyte',self.s,now))
+
+    def test_airlabs_single_flight_exact_date_and_route(self):
+        r={'flight_iata':'BA123','dep_iata':'LGW','arr_iata':'BTS','dep_time':self.day+' 10:00','dep_gate':'12','arr_baggage':'4','arr_gate':'A2','dep_actual':self.day+' 10:03','status':'landed'}
+        d=t.parse_airlabs_flight({'response':r},self.s)
+        self.assertEqual(d['dep_gate'],'12');self.assertEqual(d['belt'],'4');self.assertEqual(d['arr_gate'],'A2')
+        self.assertNotIn('dep_actual',d);self.assertNotIn('status',d)
+        self.assertFalse(t.parse_airlabs_flight({'response':dict(r,dep_time='2020-01-01 10:00')},self.s))
+        self.assertFalse(t.parse_airlabs_flight({'response':dict(r,arr_iata='TAT')},self.s))
+    def test_airport_windows_use_absolute_times(self):
+        now=int(datetime.now(timezone.utc).timestamp())
+        stamp=lambda n:datetime.fromtimestamp(n,timezone.utc).isoformat()
+        f={'dep_window_scheduled':{'value':stamp(now+3600)},'arr_window_scheduled':{'value':stamp(now+10800)}}
+        self.assertEqual(t._airport_window(f,now),'departure')
+        self.assertEqual(t._poll_delay('flightbyte',self.s,now,f),900)
+        self.assertEqual(t._airport_window(f,now+10200),'arrival')
+        self.assertEqual(t._poll_delay('flightbyte',self.s,now+10200,f),600)
+        self.assertEqual(t._poll_delay('airlabs',self.s,now+10200,f,'flight'),300)
+        f['arr_window_actual']={'value':stamp(now-7200)}
+        self.assertEqual(t._airport_window(f,now),'finished')
+        self.assertEqual(t._poll_delay('flightbyte',self.s,now,f),21600)
+    def test_airlabs_slots_share_quota(self):
+        now=int(datetime.now(timezone.utc).timestamp())
+        with t.db() as c:
+            self.assertTrue(t._claim(c,'x','airlabs',self.s,now,{},'flight'))
+            self.assertTrue(t._claim(c,'x','airlabs',self.s,now))
+            self.assertFalse(t._claim(c,'x','airlabs',self.s,now+1,{},'flight'))
+            self.assertEqual(t._usage(c,'airlabs',now),2)
+            c.executemany('INSERT INTO attempts VALUES(?,?)',[('airlabs',now)]*898)
+            self.assertFalse(t._claim(c,'y','airlabs',self.s,now,{},'flight'))
+            self.assertFalse(t._claim(c,'y','airlabs',self.s,now))
+    def test_missing_airport_values_do_not_erase_assignments(self):
+        f={}
+        t._merge(f,{'dep_gate':'14','belt':'4'},'flightbyte',100)
+        self.assertEqual(t._merge(f,{'dep_gate':None,'belt':''},'flightbyte',200),[])
+        self.assertEqual(f['dep_gate']['value'],'14')
+        self.assertEqual(f['belt']['value'],'4')
+        self.assertEqual(t._merge(f,{'belt':'5'},'flightbyte',300),[('belt','5')])
