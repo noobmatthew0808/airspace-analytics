@@ -1,7 +1,7 @@
 /* Personal flight tracker. No flight log writes. */
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names={flightbyte:'FlightByte',aviationstack:'Aviationstack',airlabs:'AirLabs',aerodatabox:'AeroDataBox',mapflights:'map.flights',weather:'Aviation Weather Center'};
-const labels={dep_gate:'Departure gate',arr_gate:'Arrival gate',dep_terminal:'Departure terminal',arr_terminal:'Arrival terminal',belt:'Baggage carousel',status:'Flight status',registration:'Aircraft registration',checkin:'Check-in desks',dep_est:'Departure time',arr_est:'Arrival time'};
+const labels={dep_gate:'Departure gate',arr_gate:'Arrival gate',dep_terminal:'Departure terminal',arr_terminal:'Arrival terminal',belt:'Baggage carousel',status:'Flight status',registration:'Aircraft registration',checkin:'Check-in desks',dep_est:'Estimated departure',arr_est:'Estimated arrival',dep_actual:'Reported actual departure',arr_actual:'Reported actual arrival',dep_gate_actual:'Gate departure',arr_gate_actual:'Gate arrival',dep_runway_actual:'Take-off',arr_runway_actual:'Landing'};
 const name=s=>names[s]||names[String(s).replace(/-(dep|arr)$/,'')]||s;
 const dateLabel=d=>String(d||'').split('-').reverse().join('/');
 const clock=t=>String(t||'').match(/T(\d\d:\d\d)/)?.[1]||'—';
@@ -17,7 +17,15 @@ const status=t=>!t.active?'Paused / completed':val(t,'status')||'Awaiting flight
 const field=(t,k,label)=>`<div class="ft-fact"><span>${label}</span><strong>${esc(val(t,k)||'—')}</strong>${source(t,k)}</div>`;
 function tripMarkup(t){
  const v=k=>val(t,k);
- const timing=(pre,airport)=>`<div class="ft-airport"><span>${pre==='dep'?'DEPARTURE':'ARRIVAL'}</span><strong>${esc(airport)}</strong><b>${clock(v(pre+'_actual')||v(pre+'_est')||v(pre+'_scheduled'))}</b><small>${v(pre+'_actual')?'Actual':v(pre+'_est')?'Updated':'Scheduled'} · airport local</small>${v(pre+'_scheduled')&&v(pre+'_est')&&clock(v(pre+'_scheduled'))!==clock(v(pre+'_est'))?`<small>Scheduled ${clock(v(pre+'_scheduled'))}</small>`:''}${source(t,v(pre+'_actual')?pre+'_actual':v(pre+'_est')?pre+'_est':pre+'_scheduled')}</div>`;
+ const timing=(pre,airport)=>{
+  const dep=pre==='dep', runway=dep?'Take-off':'Landing',gate=dep?'Gate departure':'Gate arrival';
+  const legacy=pre+'_actual', explicitGate=pre+'_gate_actual';
+  const gateKey=v(explicitGate)?explicitGate:(v(legacy)&&t.fields?.[legacy]?.source==='flightbyte'?legacy:'');
+  const choices=[[pre+'_runway_actual',runway],[gateKey,gate],[legacy,'Reported actual'],[pre+'_runway_est','Estimated '+runway.toLowerCase()],[pre+'_est','Estimated'],[pre+'_scheduled','Scheduled'],[pre+'_runway_scheduled','Scheduled '+runway.toLowerCase()]];
+  const [key,label]=choices.find(([k])=>k&&v(k))||[pre+'_scheduled','Scheduled'];
+  const scheduled=v(pre+'_scheduled'),showScheduled=scheduled&&key!==pre+'_scheduled';
+  return `<div class="ft-airport"><span>${dep?'DEPARTURE':'ARRIVAL'}</span><strong>${esc(airport)}</strong><b>${clock(v(key))}</b><small>${label} · airport local</small>${gateKey&&key===pre+'_runway_actual'?`<small>${gate} ${clock(v(gateKey))}</small>`:''}${showScheduled?`<small>Scheduled ${clock(scheduled)}</small>`:''}${source(t,key)}</div>`;
+ };
  return `<article class="ft-trip" data-trip="${esc(t.id)}"><header class="ft-trip-head"><div><span class="ft-eyebrow">${esc(dateLabel(t.date))}</span><h2>${esc(t.flight)}</h2></div><span class="ft-status">${esc(status(t))}</span></header>
  <div class="ft-route">${timing('dep',t.origin)}<div class="ft-route-line"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 16l9-3V5l2-2 2 2v8l7 3v2l-7-1v4l-2 1-2-1v-4l-9 1z"/></svg></div>${timing('arr',t.destination)}</div>
  <div class="ft-facts">${field(t,'dep_terminal','Terminal')}${field(t,'dep_gate','Departure gate')}${field(t,'belt','Baggage belt')}${field(t,'arr_terminal','Arrival terminal')}${field(t,'arr_gate','Arrival gate')}${field(t,'checkin','Check-in')}</div>
@@ -27,7 +35,7 @@ function tripMarkup(t){
  <details class="ft-detail" data-section="weather"><summary>Airport weather</summary><div class="ft-weather">${['dep','arr'].map((k,i)=>`<div><b>${esc(i?t.destination:t.origin)}</b><p>${esc(v(k+'_weather')||'No METAR available yet')}</p>${source(t,k+'_weather')}</div>`).join('')}</div></details>
  <details class="ft-detail" data-section="acars"><summary>Live ACARS <span>${(t.messages||[]).length}</span></summary>${!t.acars?'<p class="muted">Enable ACARS below to collect messages for this flight.</p>':(t.messages||[]).length?`<div class="ft-messages">${t.messages.map(m=>`<div><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')}</small><p>${esc(m.text)}</p></div>`).join('')}</div>`:'<p class="muted">Waiting for a matched aircraft or callsign and available datalink messages.</p>'}</details>
  <details class="ft-detail" data-section="sources"><summary>Data sources</summary>${t.sources.length?t.sources.map(s=>`<div class="ft-source"><b>${esc(name(s.provider))}</b><small>${esc(s.note)}</small></div>`).join(''):'<p class="muted">Waiting for the background worker.</p>'}<p class="tiny muted">Data: map.flights. Flight data (c) map.flights, adsb.fi; attribution required. Contains information from Mictronics Aircraft Database under ODC Attribution License (ODC-BY 1.0) and plane-alert-db (sdr-enthusiasts) under ODbL 1.0.</p></details>
- <footer class="ft-controls"><label><input type="checkbox" data-opt="notify" ${t.notify?'checked':''}> Push alerts</label><label><input type="checkbox" data-opt="acars" ${t.acars?'checked':''}> ACARS</label><button class="btn small" data-action="${t.active?'pause':'resume'}">${t.active?'Pause':'Resume'}</button><button class="btn small" data-action="delete">Remove</button></footer></article>`;
+ <footer class="ft-controls"><label><input type="checkbox" data-opt="notify" ${t.notify?'checked':''}> Push alerts</label><label><input type="checkbox" data-opt="acars" ${t.acars?'checked':''}> ACARS</label><button class="btn small" data-action="${t.active?'pause':'resume'}">${t.active?'Pause':'Resume'}</button>${!t.active&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)>=0&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)<=7?'<button class="btn small" data-action="refresh_timing">Recheck timings</button>':''}<button class="btn small" data-action="delete">Remove</button></footer></article>`;
 }
 function renderData(d){
  if(!host)return;
@@ -46,7 +54,7 @@ function renderData(d){
  host.querySelector('.ft-count').textContent=d.trips.filter(t=>t.active).length+' active';
 }
 async function refresh(g=generation){if(updating)return;updating=true;try{const d=await api('');if(g===generation&&host?.isConnected)renderData(d)}catch(e){if(g===generation&&host)host.querySelector('.ft-feedback').textContent=e.message}finally{updating=false}}
-async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent='Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
+async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Timing recheck started. See Data sources for the result.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
 export function stopTrackerPage(){generation++;if(timer)clearInterval(timer);timer=null;host=null;}
 export async function renderTrackerPage(){
  stopTrackerPage();const g=generation;const page=document.querySelector('#page');
