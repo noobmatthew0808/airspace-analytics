@@ -474,7 +474,9 @@ def search_trip(owner,flight,reg,call,since,until,now=None,hexcode=''):
             if session.get('trip')==owner and (session['query'],session['kind'])==(raw,kind):
                 session['touched']=now
                 if until>session['until']+60 or since<session['since']-60:
-                    for provider in session['providers'].values():provider.pop('finished',None)
+                    for provider in session['providers'].values():
+                        provider.pop('finished',None)
+                        provider.pop('archive_done',None)
                 session['until']=until
                 session['since']=since
                 session['identity']['aliases']=aliases
@@ -634,6 +636,10 @@ def _work(p,s,key):
             with _lock:
                 state=s['providers'][p]
                 lookup='hex' if state.get('alternate_history') else 'tail'
+                if historical:
+                    done=state.get('archive_done',{})
+                    if done.get('tail') and not done.get('hex'):lookup='hex'
+                    elif done.get('hex') and not done.get('tail'):lookup='tail'
                 last=state.get('lookup_last',{}).get(lookup,0)
             identity['lookup_by']=lookup
             first=not last
@@ -667,10 +673,22 @@ def _work(p,s,key):
                 provider.setdefault('lookup_counts',{})[lookup]=len(rows)
                 provider['alternate_history']=lookup=='tail'
                 provider['note']+=' · '+lookup.upper()+' '+str(len(rows))+' matches'
-                if lookup=='tail':
+                if historical and state=='Connected':
+                    done=provider.setdefault('archive_done',{})
+                    done[lookup]=True
+                    if not (done.get('tail') and done.get('hex')):
+                        provider.pop('finished',None)
+                        provider['note']+='; other identity lookup next'
+                    else:provider['alternate_done']=True
+                elif lookup=='tail':
                     provider.pop('finished',None)
                     provider['note']+='; ICAO lookup next'
-                elif historical:provider['alternate_done']=True
+            elif s.get('trip') and p in ('vdliq','avio') and identity.get('reg') and not identity.get('hex'):
+                if historical and state=='Connected':provider.setdefault('archive_done',{})['tail']=True
+                if s['identity'].get('hex'):
+                    # Identity resolution may have completed during this network request.
+                    provider['alternate_history']=True
+                    provider.pop('finished',None)
             elif p=='vdliq':
                 if identity.get('lookup_by')=='hex':provider.update(alternate_history=False,alternate_done=True)
                 elif first and not rows and identity.get('reg') and identity.get('hex') and not provider.get('alternate_done'):
