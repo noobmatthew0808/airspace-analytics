@@ -27,3 +27,11 @@ assert.match(est,/<b>19:03<\/b><small>Estimated take-off/);
 const paused=tripMarkup({...dated,date:new Date().toISOString().slice(0,10),active:false,fields:{}});
 assert.match(paused,/data-action="refresh_timing"/);
 console.log('Tracker UI, timing and escaping checks passed');
+
+const luton=tripMarkup({...dated,origin:'TAT',destination:'LTN',fields:{belt:f('4'),arr_gate:f('2')}});
+assert.match(luton,/https:\/\/www\.london-luton\.co\.uk\/arrivals/);
+assert.match(luton,/https:\/\/www\.popradtatry\.aero\/\?lang=en/);
+assert.match(luton,/Baggage belt<\/span><strong>4<\/strong>/);
+assert.match(luton,/Arrival gate<\/span><strong>2<\/strong>/);
+const diagnostics=tripMarkup({...dated,fields:{},sources:[{provider:'airlabs-flight',note:'Matched flight'}]});
+assert.match(diagnostics,/AirLabs · flight details/);
