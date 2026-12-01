@@ -1,3 +1,7 @@
+# v1.10.61 — Free public ACARS archives
+
+- Add bounded automatic flight-specific searches of published ADSB.lol compressed datalink archives and vdlIQ public Parquet exports, with identity/time filters, metadata-only handling for raw archives, integrity and size limits, and explicit dependency/coverage diagnostics. Allow anonymous Airframes attempts with authentication denial backoff, expose all provider configuration cards, and retain eligible archive records locally. Recheck public releases after arrival; no paid subscription or silent dependency installation.
+
 # v1.10.60 — ACARS registration and ICAO coverage
 
 - Resolve registrations through the documented keyless adsbdb aircraft metadata endpoint, with bounded caching and independent retry. Alternate registration and ICAO queries for trip AvioADSB/vdlIQ while respecting existing shared limits and separate lookup cursors. Reject conflicting aircraft identities. Preserve vdlIQ message metadata locally for seven days and text only for explicitly public ordinary message categories; retain no Avio-only messages. Display ICAO and search diagnostics. No undocumented WebSocket or additional dependencies.
