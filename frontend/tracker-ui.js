@@ -23,13 +23,13 @@ function boardLinks(t){
  }).filter(Boolean);
  return links.length?`<div class="ft-controls">${links.join(' ')}</div>`:'';
 }
-const acarsNames={avio:'AvioADSB',vdliq:'vdlIQ',airframes:'Airframes.io',drama:'ACARS Drama'};
+const acarsNames={avio:'AvioADSB',vdliq:'vdlIQ',airframes:'Airframes.io',drama:'ACARS Drama',vdliq_open:'vdlIQ Open Data',adsblol_archive:'ADSB.lol Open Data'};
 function acarsMarkup(t){
  if(!t.acars)return '<p class="muted">Enable ACARS below to collect messages for this flight.</p>';
  const age=(Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000;
  const messages=(t.messages||[]).map(m=>`<div><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')} · ${esc((m.sources||[]).map(p=>acarsNames[p]||p).join(', '))}</small><p>${esc(m.text||'Message metadata retained; content not archived.')}</p></div>`).join('');
  const sources=Object.entries(t.acars_sources||{}).map(([p,x])=>`<div class="ft-source"><b>${esc(acarsNames[p]||p)}</b><small>${esc(x.state)} · ${esc(x.note||'')}${x.matched!=null?' · '+esc(x.matched)+' matches':''}${x.retry_seconds?' · retry '+esc(x.retry_seconds)+'s':''}</small></div>`).join('');
- return `<p class="muted">${esc(t.acars_status||'Waiting for flight data')}</p>${messages?`<div class="ft-messages">${messages}</div>`:''}${sources}${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}<p class="tiny muted">AvioADSB: live one-hour window. vdlIQ: registration + ICAO searches; eligible message history retained locally for seven days (metadata only when public content is not identified). <a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">Free daily archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer">Airframes archive</a></p>`;
+ return `<p class="muted">${esc(t.acars_status||'Waiting for flight data')}</p>${messages?`<div class="ft-messages">${messages}</div>`:''}${sources}${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}<p class="tiny muted">AvioADSB: live one-hour window. vdlIQ: registration + ICAO searches. Public archives are checked after the flight; ADSB.lol results show metadata only. Eligible history retained seven days. Missing archive files or decoder dependencies are reported above. <a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">Free daily archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer">Airframes archive</a> · <a href="https://github.com/adsblol/aircraft-data-links-2026/releases" target="_blank" rel="noopener noreferrer">ADSB.lol archive</a> · <a href="https://www.acarsd.org/" target="_blank" rel="noopener noreferrer">ACARSd</a>. Manual links are not automatic providers.</p>`;
 }
 function tripMarkup(t){
  const v=k=>val(t,k);
