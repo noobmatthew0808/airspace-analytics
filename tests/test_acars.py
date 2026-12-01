@@ -147,3 +147,31 @@ class AcarsTests(unittest.TestCase):
         self.assertEqual(rows[0]['match'],'text match')
         self.assertEqual(parse_qs(urlsplit(self.calls[0].full_url).query)['q'],['BAW14K'])
         self.assertIn('Callsign unresolved',note)
+
+    def test_trip_search_isolated_and_bounded(self):
+        now=self.now
+        a=acars.search_trip('trip1','U2883','G-EZDL','EZY883',now-3600,now+3600,now)
+        b=acars.search_trip('trip2','U2883','G-EZDL','EZY883',now-3600,now+3600,now)
+        self.assertNotEqual(a['id'],b['id'])
+        self.assertEqual(a['kind'],'reg')
+        self.assertEqual(acars.search_trip('trip1','U2883','G-EZDL','EZY883',now-3600,now+3600,now)['id'],a['id'])
+        self.assertIn('airframes',a['providers'])
+    def test_trip_published_flight_filter_not_text(self):
+        s=acars.search_trip('trip','U2883','','',self.now-3600,self.now+3600,self.now)
+        self.assertEqual(s['identity']['trip_flight'],'U20883')
+        row=dict(self.msg(),flight='U20883')
+        rows,_=acars.fetch('avio','U2883','flight',self.now-3600,self.now,'key',s['identity'],opener=self.opener({'messages':[row]}))
+        self.assertEqual(len(rows),1)
+        self.assertEqual(parse_qs(urlsplit(self.calls[0].full_url).query)['flight'],['U20883'])
+    def test_historical_trip_uses_absolute_archive_window(self):
+        a=acars.search_trip('trip','U2883','G-EZDL','EZY883',self.now-3*86400,self.now-3*86400+7200,self.now)
+        session=acars._sessions[a['id']]
+        with patch.object(acars,'fetch',return_value=([],'')) as fetch,patch.object(acars,'_save_test'):
+            acars._work('vdliq',session,'key')
+            self.assertEqual(fetch.call_args.args[3:5],(session['since'],session['until']))
+            self.assertTrue(fetch.call_args.args[7])
+            self.assertTrue(session['providers']['vdliq']['finished'])
+        with patch.object(acars,'fetch') as fetch:
+            acars._work('avio',session,'key')
+            fetch.assert_not_called()
+            self.assertEqual(session['providers']['avio']['state'],'Limited')
