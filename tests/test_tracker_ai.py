@@ -107,3 +107,21 @@ class TrackerAI(unittest.TestCase):
         with t.db() as c:
             self.assertEqual(c.execute('SELECT delivery FROM acars_summaries').fetchone()[0],'pending')
             self.assertGreater(float(t._ai_config(c)['push_next']),time.time())
+
+    def test_groq_http_errors_are_specific_and_redacted(self):
+        for body,hint in [(b'error code: 1010','Client rejected by Cloudflare (1010)'),(json.dumps({'error':{'code':'model_permission_blocked_project','message':'gsk_secret'}}).encode(),'Model blocked by project permissions'),(b'unknown secret','Access forbidden; check Groq project/model permissions')]:
+            def denied(req,timeout=15):
+                self.assertEqual(req.get_header('User-agent'),ai.USER_AGENT)
+                raise HTTPError(req.full_url,403,'Forbidden',{},io.BytesIO(body))
+            with self.assertRaises(ValueError) as cm:ai.summarize('gsk_fixture_key',[self.msg['text']],denied)
+            self.assertEqual(ai.safe_error(cm.exception),'HTTP 403 · '+hint)
+            self.assertNotIn('secret',str(cm.exception))
+        self.assertEqual(ai.safe_error(ValueError('arbitrary private text')),'AI unavailable')
+
+    def test_connection_test_preserves_safe_provider_error(self):
+        t.save_key({'provider':'groq','key':'gsk_fixture_key'})
+        with patch.object(ai,'summarize',side_effect=ValueError('HTTP 403 · Model blocked by project permissions')):
+            r=t.mutate({'action':'test_ai'})
+        self.assertFalse(r['ok'])
+        self.assertIn('project permissions',r['message'])
+        self.assertEqual(t.settings()['groq']['status'],r['message'])

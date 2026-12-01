@@ -15,6 +15,38 @@ DAILY_TOKENS=160000
 MINUTE_REQUESTS=20
 MINUTE_TOKENS=6000
 MAX_COMPLETION=1200
+USER_AGENT='AirspaceAnalytics/1.10.63 (Groq API client)'
+ERROR_HINTS={
+    'model_permission_blocked_org':'Model blocked by organization permissions',
+    'model_permission_blocked_project':'Model blocked by project permissions',
+    'model_terms_required':'Model terms must be accepted in Groq Console',
+    'model_not_found':'Selected model unavailable',
+    'model_decommissioned':'Selected model retired',
+    'invalid_api_key':'API key invalid or revoked',
+    'blocked_api_access':'API access blocked by account settings',
+    'rate_limit_exceeded':'Provider rate limit reached',
+}
+
+def http_error(e):
+    # Never expose arbitrary upstream text, request headers, or credentials.
+    status='HTTP '+str(e.code)
+    try:
+        raw=e.read(8192)
+        if e.code==403 and re.search(rb'error code:\s*1010\b',raw,re.I):
+            return status+' · Client rejected by Cloudflare (1010)'
+        body=json.loads(raw)
+        code=body.get('error',{}).get('code') if isinstance(body,dict) else None
+        if isinstance(code,str) and code in ERROR_HINTS:return status+' · '+ERROR_HINTS[code]
+    except (OSError,ValueError,TypeError,AttributeError):pass
+    if e.code==403:return status+' · Access forbidden; check Groq project/model permissions'
+    if e.code==401:return status+' · Check API key'
+    return status
+
+def safe_error(e):
+    msg=str(e)
+    allowed=list(ERROR_HINTS.values())+['Client rejected by Cloudflare (1010)','Access forbidden; check Groq project/model permissions','Check API key']
+    if re.fullmatch(r'HTTP \d{3}',msg) or any(re.fullmatch(r'HTTP \d{3} · '+re.escape(x),msg) for x in allowed):return msg
+    return 'AI unavailable'
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -87,7 +119,7 @@ def summarize(key,items,opener=None):
              'max_completion_tokens':MAX_COMPLETION,'temperature':0.2,
              'response_format':{'type':'json_object'}}
     request=Request(URL,data=json.dumps(payload).encode(),method='POST',
-                    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json'})
+                    headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json','User-Agent':USER_AGENT})
     try:
         with (opener or _open)(request,timeout=15) as r:
             raw=r.read(65537)
@@ -101,5 +133,5 @@ def summarize(key,items,opener=None):
                 v=' '.join(v.split())
                 if v and len(v)<=160 and not re.search(r'https?://|gsk_',v,re.I):out[i]=v
         return out
-    except HTTPError as e:raise ValueError('HTTP '+str(e.code)) from None
+    except HTTPError as e:raise ValueError(http_error(e)) from None
     except (OSError,ValueError,KeyError,IndexError,TypeError):raise ValueError('AI response unavailable') from None
