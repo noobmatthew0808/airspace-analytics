@@ -2,7 +2,7 @@
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const names={flightbyte:'FlightByte',aviationstack:'Aviationstack',airlabs:'AirLabs',aerodatabox:'AeroDataBox',mapflights:'map.flights',weather:'Aviation Weather Center'};
 const labels={dep_gate:'Departure gate',arr_gate:'Arrival gate',dep_terminal:'Departure terminal',arr_terminal:'Arrival terminal',belt:'Baggage carousel',status:'Flight status',registration:'Aircraft registration',checkin:'Check-in desks',dep_est:'Estimated departure',arr_est:'Estimated arrival',dep_actual:'Reported actual departure',arr_actual:'Reported actual arrival',dep_gate_actual:'Gate departure',arr_gate_actual:'Gate arrival',dep_runway_actual:'Take-off',arr_runway_actual:'Landing'};
-const name=s=>names[s]||names[String(s).replace(/-(dep|arr)$/,'')]||s;
+const name=s=>s==='airlabs-flight'?'AirLabs · flight details':s==='mapflights-dep'?'map.flights · departures':s==='mapflights-arr'?'map.flights · arrivals':names[s]||s;
 const dateLabel=d=>String(d||'').split('-').reverse().join('/');
 const clock=t=>String(t||'').match(/T(\d\d:\d\d)/)?.[1]||'—';
 const time=t=>new Date(t*1000).toLocaleString('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'});
@@ -15,6 +15,14 @@ const val=(t,k)=>t.fields?.[k]?.value||'';
 const source=(t,k)=>t.fields?.[k]?`<small title="Last received ${esc(time(t.fields[k].at))} UK">${esc(name(t.fields[k].source))} · ${esc(time(t.fields[k].at))}</small>`:'<small>Not reported</small>';
 const status=t=>!t.active?'Paused / completed':val(t,'status')||'Awaiting flight data';
 const field=(t,k,label)=>`<div class="ft-fact"><span>${label}</span><strong>${esc(val(t,k)||'—')}</strong>${source(t,k)}</div>`;
+const airportBoards={LTN:{dep:'https://www.london-luton.co.uk/departures',arr:'https://www.london-luton.co.uk/arrivals'},LGW:{dep:'https://www.gatwickairport.com/flights?destination=D',arr:'https://www.gatwickairport.com/flights?destination=A'},TAT:{dep:'https://www.popradtatry.aero/?lang=en',arr:'https://www.popradtatry.aero/?lang=en'}};
+function boardLinks(t){
+ const links=[['dep',t.origin],['arr',t.destination]].map(([dir,airport])=>{
+  const url=Object.hasOwn(airportBoards,airport)?airportBoards[airport][dir]:null;
+  return url?`<a class="btn small" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(airport)} ${dir==='dep'?'departures':'arrivals'} ↗</a>`:'';
+ }).filter(Boolean);
+ return links.length?`<div class="ft-controls">${links.join(' ')}</div>`:'';
+}
 function tripMarkup(t){
  const v=k=>val(t,k);
  const timing=(pre,airport)=>{
@@ -30,12 +38,13 @@ function tripMarkup(t){
  <div class="ft-route">${timing('dep',t.origin)}<div class="ft-route-line"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 16l9-3V5l2-2 2 2v8l7 3v2l-7-1v4l-2 1-2-1v-4l-9 1z"/></svg></div>${timing('arr',t.destination)}</div>
  <div class="ft-facts">${field(t,'dep_terminal','Terminal')}${field(t,'dep_gate','Departure gate')}${field(t,'belt','Baggage belt')}${field(t,'arr_terminal','Arrival terminal')}${field(t,'arr_gate','Arrival gate')}${field(t,'checkin','Check-in')}</div>
  <div class="ft-airframe"><div><span class="ft-eyebrow">ASSIGNED AIRCRAFT</span><strong>${esc(v('registration')||'Not assigned')}</strong><small>${esc([v('aircraft_type'),v('callsign')].filter(Boolean).join(' · '))}</small>${source(t,'registration')}</div>${v('registration')&&/^[A-Z0-9-]{2,16}$/.test(v('registration'))?`<a class="btn small" href="https://www.flightradar24.com/data/aircraft/${encodeURIComponent(v('registration').toLowerCase())}" target="_blank" rel="noopener noreferrer">Aircraft history ↗</a>`:''}</div>
+ ${boardLinks(t)}
  ${t.live?`<div class="ft-live"><b>${esc(t.live.status)}</b><small> · ${esc(t.live.source)} · ${esc(time(t.live.last_observed_at))} UK</small></div>`:''}
  <details class="ft-detail" data-section="timeline" open><summary>Flight timeline <span>${t.events.length}</span></summary>${t.events.length?`<div class="ft-timeline">${t.events.map(e=>`<div><i></i><section><strong>${esc(labels[e.field]||e.field)} · ${esc(e.value)}</strong><small>${esc(time(e.at))} UK · ${esc(name(e.source))}${e.delivery==='sent'?' · Notified':e.delivery==='failed'?' · Notification failed':''}</small></section></div>`).join('')}</div>`:'<p class="muted">Flight changes will appear here as they are reported.</p>'}</details>
  <details class="ft-detail" data-section="weather"><summary>Airport weather</summary><div class="ft-weather">${['dep','arr'].map((k,i)=>`<div><b>${esc(i?t.destination:t.origin)}</b><p>${esc(v(k+'_weather')||'No METAR available yet')}</p>${source(t,k+'_weather')}</div>`).join('')}</div></details>
  <details class="ft-detail" data-section="acars"><summary>Live ACARS <span>${(t.messages||[]).length}</span></summary>${!t.acars?'<p class="muted">Enable ACARS below to collect messages for this flight.</p>':(t.messages||[]).length?`<div class="ft-messages">${t.messages.map(m=>`<div><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')}</small><p>${esc(m.text)}</p></div>`).join('')}</div>`:'<p class="muted">Waiting for a matched aircraft or callsign and available datalink messages.</p>'}</details>
- <details class="ft-detail" data-section="sources"><summary>Data sources</summary>${t.sources.length?t.sources.map(s=>`<div class="ft-source"><b>${esc(name(s.provider))}</b><small>${esc(s.note)}</small></div>`).join(''):'<p class="muted">Waiting for the background worker.</p>'}<p class="tiny muted">Data: map.flights. Flight data (c) map.flights, adsb.fi; attribution required. Contains information from Mictronics Aircraft Database under ODC Attribution License (ODC-BY 1.0) and plane-alert-db (sdr-enthusiasts) under ODbL 1.0.</p></details>
- <footer class="ft-controls"><label><input type="checkbox" data-opt="notify" ${t.notify?'checked':''}> Push alerts</label><label><input type="checkbox" data-opt="acars" ${t.acars?'checked':''}> ACARS</label><button class="btn small" data-action="${t.active?'pause':'resume'}">${t.active?'Pause':'Resume'}</button>${!t.active&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)>=0&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)<=7?'<button class="btn small" data-action="refresh_timing">Recheck timings</button>':''}<button class="btn small" data-action="delete">Remove</button></footer></article>`;
+ <details class="ft-detail" data-section="sources"><summary>Data sources</summary>${t.sources.length?t.sources.map(s=>`<div class="ft-source"><b>${esc(s.provider==='airlabs'?'AirLabs · schedules':name(s.provider))}</b><small>${esc(s.note)}</small></div>`).join(''):'<p class="muted">Waiting for the background worker.</p>'}<p class="tiny muted">Data: map.flights. Flight data (c) map.flights, adsb.fi; attribution required. Contains information from Mictronics Aircraft Database under ODC Attribution License (ODC-BY 1.0) and plane-alert-db (sdr-enthusiasts) under ODbL 1.0.</p></details>
+ <footer class="ft-controls"><label><input type="checkbox" data-opt="notify" ${t.notify?'checked':''}> Push alerts</label><label><input type="checkbox" data-opt="acars" ${t.acars?'checked':''}> ACARS</label><button class="btn small" data-action="${t.active?'pause':'resume'}">${t.active?'Pause':'Resume'}</button>${!t.active&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)>=0&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)<=7?'<button class="btn small" data-action="refresh_timing">Recheck details</button>':''}<button class="btn small" data-action="delete">Remove</button></footer></article>`;
 }
 function renderData(d){
  if(!host)return;
@@ -54,7 +63,7 @@ function renderData(d){
  host.querySelector('.ft-count').textContent=d.trips.filter(t=>t.active).length+' active';
 }
 async function refresh(g=generation){if(updating)return;updating=true;try{const d=await api('');if(g===generation&&host?.isConnected)renderData(d)}catch(e){if(g===generation&&host)host.querySelector('.ft-feedback').textContent=e.message}finally{updating=false}}
-async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Timing recheck started. See Data sources for the result.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
+async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Flight details recheck started. See Data sources for the result.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
 export function stopTrackerPage(){generation++;if(timer)clearInterval(timer);timer=null;host=null;}
 export async function renderTrackerPage(){
  stopTrackerPage();const g=generation;const page=document.querySelector('#page');

@@ -1,3 +1,7 @@
+# v1.10.58 — Flight Tracker airport assignments
+
+- Add AirLabs single-flight lookup alongside schedules with strict flight/date/route matching and one shared persisted free allowance. Focus FlightByte requests around departure and arrival using documented UTC timestamps; continue checking after landing for baggage and changes. Keep existing actual-runway priority and missing-value protection. Allow completed-flight detail rechecks without retrospective push alerts. Show reported gate/belt/desk coverage in diagnostics and add direct official airport-board links for LTN, LGW and TAT. No new paid APIs, exposed server, or changes to other tabs. Airport links are manual verification, not scraped data.
+
 # v1.10.57 — Flight Tracker runway and gate timings
 
 - Use FlightByte's distinct runway and gate timestamps, label take-off/landing and gate events separately, and never label a gate fallback as a runway actual. Preserve scheduled times, source information and existing saved trips. Keep confirmed higher-priority actual times from being overwritten by lower-priority updates after the temporary freshness window. Add a quota-limited timing-only recheck for paused flights up to seven days old without restarting monitoring or sending historical notifications. Add regression fixtures for U2883 and timezone/fallback cases. Other tabs, feeders, Aerodrome and updater unchanged.
