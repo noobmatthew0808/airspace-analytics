@@ -291,9 +291,10 @@ def fetch(p,raw,kind,since,until,key,identity,history=True,opener=None):
             if isinstance(airframe,dict) and ident(airframe.get('tail'))==ident(reg):
                 hx=str(airframe.get('icao') or '').lower()
                 if re.fullmatch(r'[a-f0-9]{6}',hx):identity['hex']=hx
-        if not re.fullmatch(r'[a-f0-9]{6}',hx):
-            return [],'Airframe ICAO unknown; search by registration or hex to query Airframes.'
-        params.update(icao=hx,since=_iso(since),until=_iso(until),aircraft='civil')
+        if re.fullmatch(r'[0-9a-f]{6}',hx):params['icao']=hx
+        elif identity.get('trip_flight'):params['flight']=identity['trip_flight']
+        else:return [],'Airframe ICAO unknown; search by registration or hex to query Airframes.'
+        params.update(since=_iso(since),until=_iso(until),aircraft='civil')
         payload=_request(p,'/messages',params,key,opener)
     else:
         if not key:raise ValueError('ACARS Drama feeder Jumpseat key required')
@@ -397,7 +398,7 @@ def search(data):
         _sessions[id]=s
         return _public(s)
 
-def search_trip(owner,flight,reg,call,since,until,now=None):
+def search_trip(owner,flight,reg,call,since,until,now=None,hexcode=''):
     """Private tracker session with a bounded absolute flight window.
     No arbitrary user-supplied archive query or persistence of raw datalink content.
     """
@@ -412,9 +413,12 @@ def search_trip(owner,flight,reg,call,since,until,now=None):
         for session in _sessions.values():
             if session.get('trip')==owner and (session['query'],session['kind'])==(raw,kind):
                 session['touched']=now
+                if until>session['until']+60 or since<session['since']-60:
+                    for provider in session['providers'].values():provider.pop('finished',None)
                 session['until']=until
                 session['since']=since
                 session['identity']['aliases']=aliases
+                if re.fullmatch(r'[a-f0-9]{6}',hexcode):session['identity']['hex']=hexcode
                 _prune(session,now)
                 return _public(session)
         # Replace only this trip's old identity, never another trip or a manual search.
@@ -424,7 +428,7 @@ def search_trip(owner,flight,reg,call,since,until,now=None):
         sid=secrets.token_hex(12)
         session={'id':sid,'trip':owner,'query':raw,'kind':kind,'hours':24,'since':since,'until':until,
                  'touched':now,'tracking_until':0,'tracking_start':0,'notify_count':0,'notify_error':'',
-                 'identity':{'reg':reg,'hex':'','aliases':aliases,'trip_flight':datalink},
+                 'identity':{'reg':reg,'hex':hexcode if re.fullmatch(r'[a-f0-9]{6}',hexcode) else '','aliases':aliases,'trip_flight':datalink},
                  'identity_checked':True,'messages':[],
                  'providers':{p:{'state':'Waiting','next':0,'last':0,'note':''} for p in PROVIDERS}}
         _sessions[sid]=session
@@ -588,6 +592,7 @@ def _work(p,s,key):
                 if identity.get('lookup_by')=='hex':s['providers'][p].update(alternate_history=False,alternate_done=True)
                 elif first and not rows and identity.get('reg') and identity.get('hex') and not s['providers'][p].get('alternate_done'):
                     s['providers'][p]['alternate_history']=True
+                    s['providers'][p].pop('finished',None)
                     s['providers'][p]['note']+=' No tail matches; ICAO archive lookup at next interval.'
         # Delivery is separate from fetching, so slow notifications cannot block data sources.
         with _lock:
