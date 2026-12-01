@@ -543,7 +543,7 @@ def _test_ai():
     status='Connected'
     try:
         if not tracker_ai.summarize(key,items).get(0):status='No usable AI summary returned'
-    except (ValueError,OSError) as e:status=str(e) if re.fullmatch(r'HTTP \d{3}',str(e)) else 'AI unavailable'
+    except (ValueError,OSError) as e:status=tracker_ai.safe_error(e)
     with _lock,db() as c:
         if _keys(c).get('groq')==key:
             c.execute("INSERT OR REPLACE INTO ai_config VALUES('status',?)",(status,))
@@ -571,7 +571,7 @@ def _summarize_pending():
     if not allowed:return
     out={};status='Connected'
     try:out=tracker_ai.summarize(key,items)
-    except (ValueError,OSError) as e:status=str(e) if re.fullmatch(r'HTTP \d{3}',str(e)) else 'AI unavailable'
+    except (ValueError,OSError) as e:status=tracker_ai.safe_error(e)
     with _lock,db() as c:
         if _keys(c).get('groq')!=key:return
         c.execute("INSERT OR REPLACE INTO ai_config VALUES('status',?)",(status,))
