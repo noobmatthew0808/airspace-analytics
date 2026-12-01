@@ -16,8 +16,10 @@ PROVIDERS={'flightbyte':('FlightByte',110,600),'aviationstack':('Aviationstack',
 PRIORITY={'mapflights':4,'flightbyte':3,'aerodatabox':3,'aviationstack':2,'airlabs':1,'weather':1}
 LABELS={'dep_gate':'Departure gate','arr_gate':'Arrival gate','dep_terminal':'Departure terminal',
         'arr_terminal':'Arrival terminal','belt':'Baggage carousel','status':'Flight status',
-        'registration':'Aircraft registration','checkin':'Check-in desks','dep_est':'Departure time',
-        'arr_est':'Arrival time'}
+        'registration':'Aircraft registration','checkin':'Check-in desks','dep_est':'Estimated departure',
+        'arr_est':'Estimated arrival','dep_actual':'Reported actual departure','arr_actual':'Reported actual arrival',
+        'dep_gate_actual':'Gate departure','arr_gate_actual':'Gate arrival',
+        'dep_runway_actual':'Take-off','arr_runway_actual':'Landing'}
 _lock=threading.RLock()
 _started=False
 _busy=set()
@@ -109,7 +111,7 @@ def mutate(data):
             if c.execute('SELECT count(*) FROM trips').fetchone()[0]>=100:raise ValueError('Remove older tracked flights first')
             if c.execute('SELECT count(*) FROM trips WHERE active=1').fetchone()[0]>=8:raise ValueError('Maximum eight active trips')
             c.execute('INSERT INTO trips(id,spec) VALUES(?,?)',(uuid.uuid4().hex,json.dumps(spec)))
-        elif action in ('pause','resume','delete','options','refresh'):
+        elif action in ('pause','resume','delete','options','refresh','refresh_timing'):
             id=str(data.get('id',''))
             row=c.execute('SELECT * FROM trips WHERE id=?',(id,)).fetchone()
             if not row:raise ValueError('Flight not found')
@@ -124,6 +126,19 @@ def mutate(data):
                 spec=json.loads(row['spec']);spec.update(notify=data.get('notify') is True,acars=data.get('acars') is True)
                 c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(spec),id))
                 if not spec['acars']:_sessions.pop(id,None)
+            elif action=='refresh_timing':
+                # One manual, quota-limited historical lookup; do not resume the trip.
+                spec=json.loads(row['spec']);now=int(time.time())
+                if row['active'] or not -7<=_due_date(spec,now)<=0:
+                    raise ValueError('Recheck is available for paused flights from the last seven days')
+                key=_keys(c).get('flightbyte')
+                if not key:raise ValueError('Save your FlightByte key in Settings first')
+                if 'flightbyte' in _busy:raise ValueError('FlightByte is already checking a flight; try again shortly')
+                if not _claim(c,id,'flightbyte',spec,now):
+                    raise ValueError('FlightByte cooldown or free request allowance reached')
+                _busy.add('flightbyte')
+                threading.Thread(target=_work,args=(id,spec,'flightbyte',key,json.loads(row['fields'])),
+                                 kwargs={'historical':True},daemon=True,name='tracker-flightbyte-recheck').start()
             elif action=='refresh':
                 # Manual refresh never overrides provider cooldown or quota.
                 pass
@@ -155,7 +170,20 @@ def parse_flightbyte(payload,s):
     for pre,row in (('dep',dep),('arr',arr)):
         _put(out,**{pre+'_gate':row.get('gate'),pre+'_terminal':row.get('terminal')})
         t=_dict(row.get('times'))
-        _clock(out,pre,*[_dict(t.get(x)).get('local') for x in ('scheduledGate','estimatedGate','actualGate')])
+        def local(field):
+            stamp=_dict(t.get(field))
+            value=_time(stamp.get('local'))
+            if value:return value
+            try:
+                dt=datetime.fromisoformat(str(stamp.get('utc','')).replace('Z','+00:00'))
+                return dt.astimezone(ZoneInfo(_dict(row.get('airport')).get('timezone'))).isoformat() if dt.tzinfo else ''
+            except (ValueError,KeyError,TypeError):return ''
+        # Gate and runway events are distinct; never use one as the other.
+        _clock(out,pre,local('scheduledGate'),local('estimatedGate'))
+        _put(out,**{pre+'_gate_actual':local('actualGate'),
+                    pre+'_runway_scheduled':local('scheduledRunway'),
+                    pre+'_runway_est':local('estimatedRunway'),
+                    pre+'_runway_actual':local('actualRunway')})
     _put(out,belt=arr.get('baggage'),status=_dict(d.get('status')).get('label'),registration=_dict(d.get('equipment')).get('tailNumber'),aircraft_type=_dict(d.get('equipment')).get('name'))
     return out
 def parse_aviationstack(payload,s):
@@ -284,7 +312,7 @@ def _merge(fields,values,p,now):
         v=_text(v)
         if not v:continue
         previous=_dict(fields.get(k));old=previous.get('value')
-        if previous and previous.get('source')!=p and PRIORITY.get(previous.get('source'),0)>PRIORITY[p] and now-previous.get('at',0)<1800:continue
+        if previous and previous.get('source')!=p and PRIORITY.get(previous.get('source'),0)>PRIORITY[p] and (k.endswith('_actual') or now-previous.get('at',0)<1800):continue
         if old!=v and k in LABELS:changes.append((k,v))
         fields[k]={'value':v,'source':p,'at':now}
     return changes
@@ -297,11 +325,14 @@ def _board_request(s,key,fields,direction):
     value=new_networks._request(new_networks.MAP,'/airports/'+airport+'/day-board?'+urlencode({'dir':direction,'day':delta}),key)
     return parse_board(value,s,direction,day)
 
-def _work(id,s,p,key,fields,scope=None):
+def _work(id,s,p,key,fields,scope=None,historical=False):
     now=int(time.time())
     result={};note='Provider unavailable'
     try:
         result=_board_request(s,key,fields,scope) if p=='mapflights' else _request(p,s,key,fields)
+        if historical:
+            # Recheck only the flight's timing fields, not its completed status or other details.
+            result={k:v for k,v in result.items() if k=='arrival_date' or k.endswith(('_scheduled','_est','_actual'))}
         note='Matched flight · '+str(len(result))+' fields' if result else 'No matching data'
     except (ValueError,OSError,TypeError,KeyError) as e:
         result={};note=(str(e).replace(key,'[redacted]') if key else str(e))[:100]
@@ -310,12 +341,12 @@ def _work(id,s,p,key,fields,scope=None):
             row=c.execute('SELECT * FROM trips WHERE id=?',(id,)).fetchone()
             # Do not publish in-flight requests from removed or replaced credentials.
             key_valid=p in ('mapflights','weather') or _keys(c).get(p)==key
-            if row and row['active'] and key_valid:
+            if row and (row['active'] or historical) and key_valid:
                 spec=json.loads(row['spec']);current=json.loads(row['fields'])
                 changes=_merge(current,result,p,now)
                 c.execute('UPDATE trips SET fields=? WHERE id=?',(json.dumps(current),id))
                 for k,v in changes:
-                    c.execute('INSERT INTO timeline(trip,field,value,source,at,delivery) VALUES(?,?,?,?,?,?)',(id,k,v,p,now,'pending' if spec['notify'] else 'none'))
+                    c.execute('INSERT INTO timeline(trip,field,value,source,at,delivery) VALUES(?,?,?,?,?,?)',(id,k,v,p,now,'pending' if spec['notify'] and not historical else 'none'))
                 slot=p if not scope else p+'-'+scope
                 c.execute('UPDATE state SET note=? WHERE trip=? AND provider=?',(note,id,slot))
                 if 'HTTP 429' in note or 'HTTP 402' in note or 'HTTP 401' in note or 'HTTP 403' in note:
@@ -345,7 +376,9 @@ def tick():
                 if p not in PROVIDERS or p in _busy or not _eligible(s,p,now) or (p!='weather' and not key):continue
                 # Avoid spending scarce fallback calls if the airport board is current
                 # and the fields it can supply are already populated.
-                if p in ('flightbyte','aviationstack','aerodatabox') and all(_field(fields,k) and now-fields[k]['at']<900 for k in ('dep_gate','belt','status','registration','dep_scheduled','arr_scheduled')):continue
+                if p in ('aviationstack','aerodatabox') and all(_field(fields,k) and now-fields[k]['at']<900 for k in ('dep_gate','belt','status','registration','dep_scheduled','arr_scheduled')):continue
+                # Airport boards cannot supply FlightByte's confirmed runway times.
+                if p=='flightbyte' and all(_field(fields,k) and now-fields[k]['at']<900 for k in ('dep_gate','belt','status','registration','dep_scheduled','arr_scheduled','dep_runway_actual','arr_runway_actual')):continue
                 if p=='mapflights':
                     if new_networks.api_budget.remaining(new_networks.MAP)>0:continue
                     scope=next((x for x in ('dep','arr') if (x=='dep' or s.get('arrival_date') or _field(fields,'arrival_date')) and not c.execute('SELECT 1 FROM state WHERE trip=? AND provider=? AND next>?',(id,p+'-'+x,now)).fetchone()),None)
