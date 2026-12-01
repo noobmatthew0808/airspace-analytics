@@ -7,7 +7,7 @@ import json, os, re, sqlite3, threading, time, uuid
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from . import alerts, flights_log, flights_cache, acars, new_networks, live_details
+from . import alerts, flights_log, flights_cache, acars, new_networks, live_details, tracker_ai
 
 PATH=Path(__file__).resolve().parents[1]/'.airspace-state'/'tracker.sqlite3'
 PROVIDERS={'flightbyte':('FlightByte',110,600),'aviationstack':('Aviationstack',90,900),
@@ -42,6 +42,9 @@ def db():
         CREATE TABLE IF NOT EXISTS state(trip TEXT, provider TEXT, next INTEGER, note TEXT, PRIMARY KEY(trip,provider));
         CREATE TABLE IF NOT EXISTS timeline(id INTEGER PRIMARY KEY, trip TEXT, field TEXT, value TEXT, source TEXT, at INTEGER, delivery TEXT DEFAULT 'none');
         CREATE TABLE IF NOT EXISTS acars_history(trip TEXT, fingerprint TEXT, observed REAL, message TEXT NOT NULL, PRIMARY KEY(trip,fingerprint));
+        CREATE TABLE IF NOT EXISTS acars_summaries(trip TEXT, fingerprint TEXT, observed REAL, expires REAL, summary TEXT NOT NULL, public_text TEXT NOT NULL DEFAULT '', ai_state TEXT NOT NULL, delivery TEXT NOT NULL, PRIMARY KEY(trip,fingerprint));
+        CREATE TABLE IF NOT EXISTS ai_attempts(at REAL NOT NULL, tokens INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS ai_config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
         try:os.chmod(PATH,0o600)
         except OSError:pass
@@ -89,16 +92,26 @@ def settings():
     now=int(time.time())
     with _lock,db() as c:
         keys=_keys(c)
-        return {p:{'name':name,'key_set':bool(keys.get(p)),'used':_usage(c,p,now),'limit':limit}
+        result={p:{'name':name,'key_set':bool(keys.get(p)),'used':_usage(c,p,now),'limit':limit}
                 for p,(name,limit,_) in PROVIDERS.items() if p not in ('mapflights','weather')}
+        used,tokens=_ai_usage(c,now,86400)
+        config=_ai_config(c)
+        result['groq']={'name':'Groq · ACARS summaries','key_set':bool(keys.get('groq')),'used':used,'limit':tracker_ai.DAILY_REQUESTS,
+                        'tokens':tokens,'token_limit':tracker_ai.DAILY_TOKENS,'click_base':config.get('click_base',''),'status':config.get('status','Not tested')}
+        return result
 def save_key(data):
     p=data.get('provider')
-    if p not in ('flightbyte','aviationstack','airlabs','aerodatabox'):raise ValueError('Invalid provider')
+    if p not in ('flightbyte','aviationstack','airlabs','aerodatabox','groq'):raise ValueError('Invalid provider')
     with _lock,db() as c:
+        if p=='groq':
+            if data.get('click_base'):c.execute("INSERT OR REPLACE INTO ai_config VALUES('click_base',?)",(tracker_ai.base_url(data['click_base']),))
+            c.execute("INSERT OR REPLACE INTO ai_config VALUES('status','Not tested')")
+            if data.get('link_only'):return {'ok':True}
         if data.get('clear'):c.execute('DELETE FROM keys WHERE provider=?',(p,))
         else:
             key=str(data.get('key','')).strip()
             if not re.fullmatch(r'[A-Za-z0-9._-]{8,500}',key):raise ValueError('Invalid API key format')
+            if p=='groq' and not key.startswith('gsk_'):raise ValueError('Enter a valid Groq key')
             if p=='aerodatabox' and data.get('credit_only') is not True:raise ValueError('Confirm direct feeder credits only; no paid subscription')
             c.execute('INSERT OR REPLACE INTO keys VALUES(?,?)',(p,key))
         c.execute('DELETE FROM state WHERE provider=? OR provider=?',(p,p+'-flight'))
@@ -108,6 +121,8 @@ def mutate(data):
     with _lock,db() as c:
         if action=='add':
             spec=clean(data)
+            spec['acars_since']=time.time()
+            spec['acars_notify']=data.get('acars_notify') is not False
             for row in c.execute('SELECT * FROM trips'):
                 if identity(json.loads(row['spec']))==identity(spec):raise ValueError('This flight is already in your tracker')
             if c.execute('SELECT count(*) FROM trips').fetchone()[0]>=100:raise ValueError('Remove older tracked flights first')
@@ -118,14 +133,21 @@ def mutate(data):
             row=c.execute('SELECT * FROM trips WHERE id=?',(id,)).fetchone()
             if not row:raise ValueError('Flight not found')
             if action=='delete':
-                for table,col in (('trips','id'),('timeline','trip'),('state','trip'),('acars_history','trip')):c.execute('DELETE FROM '+table+' WHERE '+col+'=?',(id,))
+                for table,col in (('trips','id'),('timeline','trip'),('state','trip'),('acars_history','trip'),('acars_summaries','trip')):c.execute('DELETE FROM '+table+' WHERE '+col+'=?',(id,))
                 _stop_acars(id)
             elif action in ('pause','resume'):
                 if action=='resume' and c.execute('SELECT count(*) FROM trips WHERE active=1 AND id<>?',(id,)).fetchone()[0]>=8:raise ValueError('Maximum eight active trips')
                 c.execute('UPDATE trips SET active=? WHERE id=?',(int(action=='resume'),id))
                 if action=='pause':_capture_acars(c,id);_stop_acars(id)
+                else:
+                    spec=json.loads(row['spec']);spec['acars_since']=time.time()
+                    c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(spec),id))
             elif action=='options':
-                spec=json.loads(row['spec']);spec.update(notify=data.get('notify') is True,acars=data.get('acars') is True)
+                spec=json.loads(row['spec'])
+                if (data.get('acars') is True and not spec.get('acars')) or (data.get('acars_notify') is True and not spec.get('acars_notify',True)):
+                    spec['acars_since']=time.time()
+                spec.update(notify=data.get('notify') is True,acars=data.get('acars') is True)
+                if 'acars_notify' in data:spec['acars_notify']=data['acars_notify'] is True
                 c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(spec),id))
                 if not spec['acars']:_capture_acars(c,id);_stop_acars(id)
             elif action=='refresh_acars':
@@ -433,6 +455,33 @@ def _acars_fingerprint(m):
                       m.get('label',''),m.get('text','')],ensure_ascii=False)
     return hashlib.sha256(value.encode()).hexdigest()
 
+def _ai_config(c):
+    return {r['key']:r['value'] for r in c.execute('SELECT * FROM ai_config')}
+
+def _ai_usage(c,now,window):
+    r=c.execute('SELECT count(*),coalesce(sum(tokens),0) FROM ai_attempts WHERE at>?',(now-window,)).fetchone()
+    return r[0],r[1]
+
+def _queue_acars(c,id,m,trip,now):
+    fp=tracker_ai.key_for(m)
+    # Retain no raw text except the explicitly public subset already eligible for archiving.
+    sources=set(m.get('sources',[]))
+    expires=float(m.get('timestamp',now))+(3600 if sources=={'avio'} else 7*86400)
+    if expires<=now:return
+    public=tracker_ai.public_text(m)
+    notify=False
+    if trip and trip['active']:
+        spec=json.loads(trip['spec']);fields=json.loads(trip['fields'])
+        window=_acars_window(spec,fields)
+        start=spec.get('acars_since',now)
+        stamp=m.get('timestamp',0)
+        notify=bool(spec.get('acars') and spec.get('notify') and spec.get('acars_notify',True) and window
+                    and window[0]<=stamp<=min(now+10,window[1]) and stamp>=start
+                    and now<=window[1]+900 and m.get('match')!='text match'
+                    and sources.intersection(acars.PROVIDERS))
+    c.execute('INSERT OR IGNORE INTO acars_summaries VALUES(?,?,?,?,?,?,?,?)',
+              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'none'))
+
 def _capture_acars(c,id):
     session=_sessions.get(id)
     if not session:return
@@ -440,7 +489,10 @@ def _capture_acars(c,id):
     if not data:return
     # Only archive metadata for messages whose content is not explicitly public.
     # Avio-only messages are never retained beyond its live policy.
+    trip=c.execute('SELECT * FROM trips WHERE id=?',(id,)).fetchone()
+    now=time.time()
     for msg in data['messages']:
+        if trip:_queue_acars(c,id,msg,trip,now)
         allowed=[p for p in msg.get('sources',[]) if p in ('vdliq','vdliq_open','adsblol_archive')]
         if not allowed or msg.get('match')=='text match':continue
         key=_acars_fingerprint(msg)
@@ -450,12 +502,72 @@ def _capture_acars(c,id):
         saved['archived']=True
         c.execute('INSERT OR IGNORE INTO acars_history VALUES(?,?,?,?)',(id,key,msg['timestamp'],json.dumps(saved)))
     c.execute('DELETE FROM acars_history WHERE trip=? AND fingerprint NOT IN (SELECT fingerprint FROM acars_history WHERE trip=? ORDER BY observed DESC LIMIT 500)',(id,id))
+    c.execute("DELETE FROM acars_summaries WHERE trip=? AND delivery!='pending' AND fingerprint NOT IN (SELECT fingerprint FROM acars_summaries WHERE trip=? ORDER BY observed DESC LIMIT 500)",(id,id))
 
 def _saved_acars(c,id,live):
     found={_acars_fingerprint(m):m for m in live}
     for row in c.execute('SELECT fingerprint,message FROM acars_history WHERE trip=? ORDER BY observed DESC LIMIT 500',(id,)):
         if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['message'])
     return sorted(found.values(),key=lambda m:m.get('timestamp',0),reverse=True)[:100]
+
+def _attach_summaries(c,id,items):
+    summaries={r['fingerprint']:r for r in c.execute('SELECT fingerprint,summary,ai_state,delivery FROM acars_summaries WHERE trip=?',(id,))}
+    for m in items:
+        r=summaries.get(tracker_ai.key_for(m))
+        m['summary']=r['summary'] if r else tracker_ai.fallback(m)
+        m['summary_kind']='AI' if r and r['ai_state']=='ai' else 'Local'
+        m['notification']=r['delivery'] if r else 'none'
+
+def _summarize_pending():
+    now=time.time()
+    with _lock,db() as c:
+        rows=c.execute("SELECT * FROM acars_summaries WHERE ai_state='pending' AND expires>? ORDER BY CASE delivery WHEN 'pending' THEN 0 ELSE 1 END,observed LIMIT ?",(now,tracker_ai.BATCH)).fetchall()
+        if not rows:return
+        key=_keys(c).get('groq','')
+        while len(rows)>1 and tracker_ai.estimate([r['public_text'] for r in rows])>tracker_ai.MINUTE_TOKENS:rows=rows[:-1]
+        items=[r['public_text'] for r in rows]
+        tokens=tracker_ai.estimate(items)
+        day,dt=_ai_usage(c,now,86400);minute,mt=_ai_usage(c,now,60)
+        cfg=_ai_config(c)
+        try:cooldown=float(cfg.get('retry_after','0'))
+        except ValueError:cooldown=0
+        allowed=bool(key and now>=cooldown and day<tracker_ai.DAILY_REQUESTS and dt+tokens<=tracker_ai.DAILY_TOKENS
+                     and minute<tracker_ai.MINUTE_REQUESTS and mt+tokens<=tracker_ai.MINUTE_TOKENS)
+        # Claim usage before I/O; no quota reset by restart or changing keys.
+        if allowed:c.execute('INSERT INTO ai_attempts VALUES(?,?)',(now,tokens))
+        for r in rows:c.execute("UPDATE acars_summaries SET ai_state='local',public_text='' WHERE trip=? AND fingerprint=?",(r['trip'],r['fingerprint']))
+    if not allowed:return
+    out={};status='Connected'
+    try:out=tracker_ai.summarize(key,items)
+    except (ValueError,OSError) as e:status=str(e) if re.fullmatch(r'HTTP \d{3}',str(e)) else 'AI unavailable'
+    with _lock,db() as c:
+        if _keys(c).get('groq')!=key:return
+        c.execute("INSERT OR REPLACE INTO ai_config VALUES('status',?)",(status,))
+        if status!='Connected':c.execute("INSERT OR REPLACE INTO ai_config VALUES('retry_after',?)",(str(now+300),))
+        for i,summary in out.items():
+            if isinstance(i,int) and 0<=i<len(rows):
+                r=rows[i]
+                c.execute("UPDATE acars_summaries SET summary=?,ai_state='ai' WHERE trip=? AND fingerprint=?",(summary,r['trip'],r['fingerprint']))
+
+def _deliver_acars():
+    with _lock,db() as c:
+        row=c.execute("SELECT a.*,t.spec,t.active FROM acars_summaries a JOIN trips t ON t.id=a.trip WHERE a.delivery='pending' AND a.ai_state!='pending' ORDER BY a.observed LIMIT 1").fetchone()
+        if not row:return
+        c.execute("UPDATE acars_summaries SET delivery='sending' WHERE trip=? AND fingerprint=?",(row['trip'],row['fingerprint']))
+        spec=json.loads(row['spec']);base=_ai_config(c).get('click_base','')
+    state='skipped'
+    if row['active'] and row['expires']>time.time() and spec.get('notify') and spec.get('acars') and spec.get('acars_notify',True):
+        try:
+            with alerts._lock,alerts.connect() as c:cfg,token=alerts.notifier(c)
+            if cfg['topic']:
+                headers={'Title':spec['flight']+' - ACARS','Priority':'3','Cache':'no','Content-Type':'text/plain'}
+                if base:headers['Click']=tracker_ai.base_url(base)+'#tracker?trip='+row['trip']
+                if token:headers['Authorization']='Bearer '+token
+                with _open(Request(cfg['server']+'/'+cfg['topic'],data=row['summary'].encode(),headers=headers,method='POST')) as response:
+                    state='sent' if 200<=response.status<300 else 'failed'
+            else:state='ntfy not configured'
+        except (ValueError,OSError,KeyError):state='failed'
+    with _lock,db() as c:c.execute('UPDATE acars_summaries SET delivery=? WHERE trip=? AND fingerprint=?',(state,row['trip'],row['fingerprint']))
 
 def _stop_acars(id):
     old=_sessions.pop(id,None)
@@ -498,6 +610,8 @@ def tick():
         rows=c.execute('SELECT * FROM trips WHERE active=1').fetchall()
         c.execute('DELETE FROM attempts WHERE at<?',(now-32*86400,))
         c.execute('DELETE FROM acars_history WHERE observed<?',(now-7*86400,))
+        c.execute('DELETE FROM acars_summaries WHERE expires<=?',(now,))
+        c.execute('DELETE FROM ai_attempts WHERE at<?',(now-86400,))
         for id,session in list(_sessions.items()):
             _capture_acars(c,id)
             if not acars.peek_trip(session[1]):_sessions.pop(id,None)
@@ -546,7 +660,11 @@ def tick():
         window=_acars_window(s,fields)
         if not window or not window[0]<=now<=window[1]+36*3600:continue
         try:
-            with _lock:_start_acars(id,s,fields,window)
+            with _lock:
+                if 'acars_since' not in s:
+                    s['acars_since']=now
+                    with db() as c:c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(s),id))
+                _start_acars(id,s,fields,window)
         except (ValueError,OSError):pass
 
 def deliver():
@@ -577,6 +695,8 @@ def snapshot():
             s=json.loads(row['spec']);fields=json.loads(row['fields']);id=row['id']
             item={**s,'id':id,'active':bool(row['active']),'fields':fields,'sources':[dict(x) for x in c.execute('SELECT provider,note,next FROM state WHERE trip=?',(id,))],
                   'events':[dict(x) for x in c.execute('SELECT field,value,source,at,delivery FROM timeline WHERE trip=? ORDER BY id DESC LIMIT 25',(id,))]}
+            item['departure_epoch']=_acars_instant(fields,('dep_window_scheduled','dep_scheduled','dep_window_estimated','dep_est'),s['origin'])
+            item['acars_notify']=s.get('acars_notify',True)
             reg=_field(fields,'registration');call=_field(fields,'callsign')
             if reg and call and re.fullmatch(r'[A-Z0-9-]{2,16}',reg) and -1<=_due_date(s,now)<=0 and flights_cache._started:
                 live=flights_cache.read(reg)['aircraft'].get(reg,{})
@@ -594,6 +714,7 @@ def snapshot():
                         item['acars_status']='Searching '+messages['query']+(' / '+ident['hex'].upper() if ident.get('hex') else ' · resolving ICAO')+' · '+str(len(messages['messages']))+' live matches'
                     except ValueError:pass
                 item['messages']=_saved_acars(c,id,item.get('messages',[]))
+                _attach_summaries(c,id,item['messages'])
             result.append(item)
         existing=[dict(x) for x in result]
     # No network request when opening tracker: use the existing log cache.
@@ -609,3 +730,9 @@ def start():
             except Exception as e:print('Tracker refresh failed: '+type(e).__name__,flush=True)
             time.sleep(5)
     threading.Thread(target=run,daemon=True,name='airspace-tracker').start()
+    def ai_run():
+        while True:
+            try:_summarize_pending();_deliver_acars()
+            except Exception as e:print('Tracker summary worker failed: '+type(e).__name__,flush=True)
+            time.sleep(1)
+    threading.Thread(target=ai_run,daemon=True,name='airspace-tracker-ai').start()
