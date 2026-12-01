@@ -229,8 +229,18 @@ def parse_airlabs_flight(payload,s):
     # The single-flight endpoint has no date parameter. Reject another day's leg.
     out=parse_airlabs(payload,s)
     # Only consume documented single-flight fields; never treat them as runway actuals.
+    if out:
+        rows=_dict(payload).get('response')
+        if isinstance(rows,dict):
+            hx=str(rows.get('hex') or '').lower()
+            if re.fullmatch(r'[a-f0-9]{6}',hx):out['aircraft_hex']=hx
+            for pre in ('dep','arr'):
+                stamp=rows.get(pre+'_time_ts')
+                if isinstance(stamp,(int,float)) and not isinstance(stamp,bool):
+                    try:out[pre+'_window_scheduled']=datetime.fromtimestamp(stamp,timezone.utc).isoformat()
+                    except (ValueError,OSError,OverflowError):pass
     return {k:v for k,v in out.items() if k in AIRPORT_FIELDS or k in
-            ('registration','aircraft_type','callsign','dep_scheduled','arr_scheduled','arrival_date')}
+            ('registration','aircraft_type','aircraft_hex','callsign','dep_scheduled','arr_scheduled','arrival_date','dep_window_scheduled','arr_window_scheduled')}
 
 def parse_aerodatabox(payload,s):
     if not isinstance(payload,list):return {}
@@ -440,7 +450,11 @@ def _acars_window(s,fields):
 
 def _start_acars(id,s,fields,window):
     reg=_field(fields,'registration');call=_field(fields,'callsign')
-    result=acars.search_trip(id,s['flight'],reg,call,*window)
+    # Do not reuse an ICAO from a stale assignment: both fields must have
+    # come from the same provider response.
+    h=fields.get('aircraft_hex',{});r=fields.get('registration',{})
+    hx=_field(fields,'aircraft_hex') if reg and h.get('source')==r.get('source') and h.get('at')==r.get('at') else ''
+    result=acars.search_trip(id,s['flight'],reg,call,*window,**({'hexcode':hx} if hx else {}))
     _sessions[id]=(reg or s['flight'],result['id'])
     return result
 
