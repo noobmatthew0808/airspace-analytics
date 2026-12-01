@@ -41,3 +41,7 @@ assert.match(ac,/Recheck ACARS/);
 assert.match(ac,/HTTP 401/);
 assert.match(ac,/vdlIQ/);
 assert.match(ac,/Searching G-EZDL/);
+
+const saved=tripMarkup({...dated,date:new Date().toISOString().slice(0,10),active:false,acars:true,fields:{},messages:[{timestamp:1795800000,reg:'G-EZDL',protocol:'VDL2',text:'',sources:['vdliq'],archived:true}],acars_status:'Searching G-EZDL / 405B65'});
+assert.match(saved,/405B65/);
+assert.match(saved,/Message metadata retained/);
