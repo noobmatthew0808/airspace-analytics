@@ -42,7 +42,7 @@ def db():
         CREATE TABLE IF NOT EXISTS state(trip TEXT, provider TEXT, next INTEGER, note TEXT, PRIMARY KEY(trip,provider));
         CREATE TABLE IF NOT EXISTS timeline(id INTEGER PRIMARY KEY, trip TEXT, field TEXT, value TEXT, source TEXT, at INTEGER, delivery TEXT DEFAULT 'none');
         CREATE TABLE IF NOT EXISTS acars_history(trip TEXT, fingerprint TEXT, observed REAL, message TEXT NOT NULL, PRIMARY KEY(trip,fingerprint));
-        CREATE TABLE IF NOT EXISTS acars_summaries(trip TEXT, fingerprint TEXT, observed REAL, expires REAL, summary TEXT NOT NULL, public_text TEXT NOT NULL DEFAULT '', ai_state TEXT NOT NULL, delivery TEXT NOT NULL, PRIMARY KEY(trip,fingerprint));
+        CREATE TABLE IF NOT EXISTS acars_summaries(trip TEXT, fingerprint TEXT, observed REAL, expires REAL, summary TEXT NOT NULL, public_text TEXT NOT NULL DEFAULT '', ai_state TEXT NOT NULL, delivery TEXT NOT NULL, metadata TEXT NOT NULL DEFAULT '{}', PRIMARY KEY(trip,fingerprint));
         CREATE TABLE IF NOT EXISTS ai_attempts(at REAL NOT NULL, tokens INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS ai_config(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
@@ -105,8 +105,9 @@ def save_key(data):
     with _lock,db() as c:
         if p=='groq':
             if data.get('click_base'):c.execute("INSERT OR REPLACE INTO ai_config VALUES('click_base',?)",(tracker_ai.base_url(data['click_base']),))
-            c.execute("INSERT OR REPLACE INTO ai_config VALUES('status','Not tested')")
             if data.get('link_only'):return {'ok':True}
+            c.execute("INSERT OR REPLACE INTO ai_config VALUES('status','Not tested')")
+            c.execute("DELETE FROM ai_config WHERE key='retry_after'")
         if data.get('clear'):c.execute('DELETE FROM keys WHERE provider=?',(p,))
         else:
             key=str(data.get('key','')).strip()
@@ -118,6 +119,7 @@ def save_key(data):
     return {'ok':True}
 def mutate(data):
     action=data.get('action')
+    if action=='test_ai':return _test_ai()
     with _lock,db() as c:
         if action=='add':
             spec=clean(data)
@@ -144,7 +146,7 @@ def mutate(data):
                     c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(spec),id))
             elif action=='options':
                 spec=json.loads(row['spec'])
-                if (data.get('acars') is True and not spec.get('acars')) or (data.get('acars_notify') is True and not spec.get('acars_notify',True)):
+                if (data.get('acars') is True and not spec.get('acars')) or (data.get('acars_notify') is True and not spec.get('acars_notify',True)) or (data.get('notify') is True and not spec.get('notify')):
                     spec['acars_since']=time.time()
                 spec.update(notify=data.get('notify') is True,acars=data.get('acars') is True)
                 if 'acars_notify' in data:spec['acars_notify']=data['acars_notify'] is True
@@ -479,8 +481,10 @@ def _queue_acars(c,id,m,trip,now):
                     and window[0]<=stamp<=min(now+10,window[1]) and stamp>=start
                     and now<=window[1]+900 and m.get('match')!='text match'
                     and sources.intersection(acars.PROVIDERS))
-    c.execute('INSERT OR IGNORE INTO acars_summaries VALUES(?,?,?,?,?,?,?,?)',
-              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'none'))
+    metadata={k:m.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','sources')}
+    metadata.update(summary_key=fp,text='',archived=True)
+    c.execute('INSERT OR IGNORE INTO acars_summaries VALUES(?,?,?,?,?,?,?,?,?)',
+              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'none',json.dumps(metadata)))
 
 def _capture_acars(c,id):
     session=_sessions.get(id)
@@ -500,23 +504,51 @@ def _capture_acars(c,id):
         saved['sources']=allowed
         saved['text']=msg.get('text','') if msg.get('public_category') in ('position','weather','oooi','ats_operational') else ''
         saved['archived']=True
+        saved['summary_key']=tracker_ai.key_for(msg)
         c.execute('INSERT OR IGNORE INTO acars_history VALUES(?,?,?,?)',(id,key,msg['timestamp'],json.dumps(saved)))
     c.execute('DELETE FROM acars_history WHERE trip=? AND fingerprint NOT IN (SELECT fingerprint FROM acars_history WHERE trip=? ORDER BY observed DESC LIMIT 500)',(id,id))
     c.execute("DELETE FROM acars_summaries WHERE trip=? AND delivery!='pending' AND fingerprint NOT IN (SELECT fingerprint FROM acars_summaries WHERE trip=? ORDER BY observed DESC LIMIT 500)",(id,id))
 
 def _saved_acars(c,id,live):
-    found={_acars_fingerprint(m):m for m in live}
+    found={m.get('summary_key') or tracker_ai.key_for(m):m for m in live}
     for row in c.execute('SELECT fingerprint,message FROM acars_history WHERE trip=? ORDER BY observed DESC LIMIT 500',(id,)):
-        if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['message'])
+        m=json.loads(row['message'])
+        fp=m.get('summary_key') or tracker_ai.key_for(m)
+        if fp not in found:found[fp]=m
+    for row in c.execute('SELECT fingerprint,metadata FROM acars_summaries WHERE trip=? AND expires>? ORDER BY observed DESC LIMIT 500',(id,time.time())):
+        if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['metadata'])
     return sorted(found.values(),key=lambda m:m.get('timestamp',0),reverse=True)[:100]
 
 def _attach_summaries(c,id,items):
     summaries={r['fingerprint']:r for r in c.execute('SELECT fingerprint,summary,ai_state,delivery FROM acars_summaries WHERE trip=?',(id,))}
     for m in items:
-        r=summaries.get(tracker_ai.key_for(m))
+        fp=m.get('summary_key') or tracker_ai.key_for(m)
+        r=summaries.get(fp)
+        m['summary_key']=fp
         m['summary']=r['summary'] if r else tracker_ai.fallback(m)
         m['summary_kind']='AI' if r and r['ai_state']=='ai' else 'Local'
         m['notification']=r['delivery'] if r else 'none'
+
+def _test_ai():
+    now=time.time()
+    items=['METAR EGLL 011200Z 24010KT 9999 FEW020 10/05 Q1015']
+    tokens=tracker_ai.estimate(items)
+    with _lock,db() as c:
+        key=_keys(c).get('groq','')
+        if not key:raise ValueError('Save your Groq key first')
+        day,dt=_ai_usage(c,now,86400);minute,mt=_ai_usage(c,now,60)
+        if day>=tracker_ai.DAILY_REQUESTS or dt+tokens>tracker_ai.DAILY_TOKENS or minute>=tracker_ai.MINUTE_REQUESTS or mt+tokens>tracker_ai.MINUTE_TOKENS:
+            raise ValueError('AI free allowance reached; try later')
+        c.execute('INSERT INTO ai_attempts VALUES(?,?)',(now,tokens))
+    status='Connected'
+    try:
+        if not tracker_ai.summarize(key,items).get(0):status='No usable AI summary returned'
+    except (ValueError,OSError) as e:status=str(e) if re.fullmatch(r'HTTP \d{3}',str(e)) else 'AI unavailable'
+    with _lock,db() as c:
+        if _keys(c).get('groq')==key:
+            c.execute("INSERT OR REPLACE INTO ai_config VALUES('status',?)",(status,))
+            if status=='Connected':c.execute("DELETE FROM ai_config WHERE key='retry_after'")
+    return {'ok':status=='Connected','message':status}
 
 def _summarize_pending():
     now=time.time()
@@ -551,6 +583,9 @@ def _summarize_pending():
 
 def _deliver_acars():
     with _lock,db() as c:
+        try:
+            if time.time()<float(_ai_config(c).get('push_next','0')):return
+        except ValueError:pass
         row=c.execute("SELECT a.*,t.spec,t.active FROM acars_summaries a JOIN trips t ON t.id=a.trip WHERE a.delivery='pending' AND a.ai_state!='pending' ORDER BY a.observed LIMIT 1").fetchone()
         if not row:return
         c.execute("UPDATE acars_summaries SET delivery='sending' WHERE trip=? AND fingerprint=?",(row['trip'],row['fingerprint']))
@@ -561,13 +596,24 @@ def _deliver_acars():
             with alerts._lock,alerts.connect() as c:cfg,token=alerts.notifier(c)
             if cfg['topic']:
                 headers={'Title':spec['flight']+' - ACARS','Priority':'3','Cache':'no','Content-Type':'text/plain'}
-                if base:headers['Click']=tracker_ai.base_url(base)+'#tracker?trip='+row['trip']
+                if not base:
+                    local=alerts._tar1090_local_click_url()
+                    if local:base=local.split(':1099/')[0]
+                if base:headers['Click']=tracker_ai.base_url(base)+'#tracker?trip='+row['trip']+'&message='+row['fingerprint']
                 if token:headers['Authorization']='Bearer '+token
                 with _open(Request(cfg['server']+'/'+cfg['topic'],data=row['summary'].encode(),headers=headers,method='POST')) as response:
                     state='sent' if 200<=response.status<300 else 'failed'
             else:state='ntfy not configured'
+        except HTTPError as e:
+            if e.code==429:
+                state='pending'
+                try:delay=max(30,min(3600,float(e.headers.get('Retry-After','60'))))
+                except (ValueError,TypeError,AttributeError):delay=60
+            else:state='failed'
         except (ValueError,OSError,KeyError):state='failed'
-    with _lock,db() as c:c.execute('UPDATE acars_summaries SET delivery=? WHERE trip=? AND fingerprint=?',(state,row['trip'],row['fingerprint']))
+    with _lock,db() as c:
+        c.execute('UPDATE acars_summaries SET delivery=? WHERE trip=? AND fingerprint=?',(state,row['trip'],row['fingerprint']))
+        c.execute("INSERT OR REPLACE INTO ai_config VALUES('push_next',?)",(str(time.time()+(delay if state=='pending' else 5)),))
 
 def _stop_acars(id):
     old=_sessions.pop(id,None)
@@ -709,7 +755,7 @@ def snapshot():
                 if session:
                     try:
                         messages=acars.read(session[1])
-                        item['messages']=messages['messages'][:100];item['acars_sources']=messages['providers']
+                        item['messages']=messages['messages'][:500];item['acars_sources']=messages['providers']
                         ident=messages.get('identity',{})
                         item['acars_status']='Searching '+messages['query']+(' / '+ident['hex'].upper() if ident.get('hex') else ' · resolving ICAO')+' · '+str(len(messages['messages']))+' live matches'
                     except ValueError:pass
@@ -729,6 +775,9 @@ def start():
             try:tick();deliver()
             except Exception as e:print('Tracker refresh failed: '+type(e).__name__,flush=True)
             time.sleep(5)
+    with _lock,db() as c:
+        # A process interruption during delivery has unknown outcome; do not resend.
+        c.execute("UPDATE acars_summaries SET delivery='unknown' WHERE delivery='sending'")
     threading.Thread(target=run,daemon=True,name='airspace-tracker').start()
     def ai_run():
         while True:
