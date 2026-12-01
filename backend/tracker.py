@@ -20,6 +20,7 @@ LABELS={'dep_gate':'Departure gate','arr_gate':'Arrival gate','dep_terminal':'De
         'arr_est':'Estimated arrival','dep_actual':'Reported actual departure','arr_actual':'Reported actual arrival',
         'dep_gate_actual':'Gate departure','arr_gate_actual':'Gate arrival',
         'dep_runway_actual':'Take-off','arr_runway_actual':'Landing'}
+AIRPORT_FIELDS=frozenset(('dep_gate','arr_gate','dep_terminal','arr_terminal','belt','checkin'))
 _lock=threading.RLock()
 _started=False
 _busy=set()
@@ -99,7 +100,7 @@ def save_key(data):
             if not re.fullmatch(r'[A-Za-z0-9._-]{8,500}',key):raise ValueError('Invalid API key format')
             if p=='aerodatabox' and data.get('credit_only') is not True:raise ValueError('Confirm direct feeder credits only; no paid subscription')
             c.execute('INSERT OR REPLACE INTO keys VALUES(?,?)',(p,key))
-        c.execute('DELETE FROM state WHERE provider=?',(p,))
+        c.execute('DELETE FROM state WHERE provider=? OR provider=?',(p,p+'-flight'))
     return {'ok':True}
 def mutate(data):
     action=data.get('action')
@@ -134,7 +135,7 @@ def mutate(data):
                 key=_keys(c).get('flightbyte')
                 if not key:raise ValueError('Save your FlightByte key in Settings first')
                 if 'flightbyte' in _busy:raise ValueError('FlightByte is already checking a flight; try again shortly')
-                if not _claim(c,id,'flightbyte',spec,now):
+                if not _claim(c,id,'flightbyte',spec,now,json.loads(row['fields'])):
                     raise ValueError('FlightByte cooldown or free request allowance reached')
                 _busy.add('flightbyte')
                 threading.Thread(target=_work,args=(id,spec,'flightbyte',key,json.loads(row['fields'])),
@@ -184,6 +185,11 @@ def parse_flightbyte(payload,s):
                     pre+'_runway_scheduled':local('scheduledRunway'),
                     pre+'_runway_est':local('estimatedRunway'),
                     pre+'_runway_actual':local('actualRunway')})
+        # Keep documented UTC instants for scheduling; displayed times remain airport-local.
+        for field,suffix in (('scheduledGate','scheduled'),('estimatedGate','estimated'),('actualGate','actual'),('actualRunway','runway_actual')):
+            instant=_time(_dict(t.get(field)).get('utc'))
+            if instant and datetime.fromisoformat(instant).tzinfo:
+                out[pre+'_window_'+suffix]=instant
     _put(out,belt=arr.get('baggage'),status=_dict(d.get('status')).get('label'),registration=_dict(d.get('equipment')).get('tailNumber'),aircraft_type=_dict(d.get('equipment')).get('name'))
     return out
 def parse_aviationstack(payload,s):
@@ -210,6 +216,13 @@ def parse_airlabs(payload,s):
         _clock(out,pre,r.get(pre+'_time'),r.get(pre+'_estimated'),r.get(pre+'_actual'))
     _put(out,belt=r.get('arr_baggage'),status=r.get('status'),registration=r.get('reg_number'),aircraft_type=r.get('aircraft_icao'),callsign=r.get('flight_icao'))
     return out
+def parse_airlabs_flight(payload,s):
+    # The single-flight endpoint has no date parameter. Reject another day's leg.
+    out=parse_airlabs(payload,s)
+    # Only consume documented single-flight fields; never treat them as runway actuals.
+    return {k:v for k,v in out.items() if k in AIRPORT_FIELDS or k in
+            ('registration','aircraft_type','callsign','dep_scheduled','arr_scheduled','arrival_date')}
+
 def parse_aerodatabox(payload,s):
     if not isinstance(payload,list):return {}
     r=_one([x for x in payload if isinstance(x,dict) and _matches(s,x.get('number'),_dict(_dict(x.get('departure')).get('airport')).get('iata'),_dict(_dict(x.get('arrival')).get('airport')).get('iata'),_dict(_dict(x.get('departure')).get('scheduledTime')).get('local'))])
@@ -292,19 +305,50 @@ def _eligible(s,p,now):
     if delta < -2:return False
     if p in ('flightbyte','aerodatabox'):return delta<=7
     return delta<=1
-def _claim(c,id,p,s,now):
+def _instant(fields,keys):
+    for k in keys:
+        try:
+            dt=datetime.fromisoformat(_field(fields,k).replace('Z','+00:00'))
+            if dt.tzinfo:return dt.timestamp()
+        except (ValueError,TypeError,OverflowError):pass
+    return None
+
+def _airport_window(fields,now):
+    dep=_instant(fields,('dep_window_estimated','dep_window_scheduled','dep_est','dep_scheduled'))
+    arr=_instant(fields,('arr_window_estimated','arr_window_scheduled','arr_est','arr_scheduled'))
+    landed=_instant(fields,('arr_window_actual','arr_window_runway_actual','arr_gate_actual','arr_runway_actual'))
+    if landed is not None:
+        return 'arrival' if -1800<=now-landed<=5400 else 'finished' if now-landed>5400 else 'normal'
+    if arr is not None and arr-3600<=now<=arr+5400:return 'arrival'
+    if dep is not None and dep-3*3600<=now<=dep+900:return 'departure'
+    return 'normal'
+
+def _poll_delay(p,s,now,fields,scope=None):
+    delta=_due_date(s,now)
+    window=_airport_window(fields,now)
+    if p=='flightbyte':
+        if window=='arrival':return 600
+        if window=='departure':return 900
+        if window=='finished':return 6*3600
+        return 1800 if delta==0 else 6*3600 if -1<=delta<=1 else 12*3600
+    if p=='airlabs':
+        if scope=='flight':
+            return 300 if window in ('departure','arrival') else 1800
+        return 900 if -1<=delta<=0 else 3600
+    interval=PROVIDERS[p][2]
+    delay=interval if delta==0 else max(interval,3600 if -1<=delta<=1 else 6*3600)
+    return max(delay,1800 if delta==0 else 6*3600) if p in ('aviationstack','aerodatabox') else delay
+
+def _claim(c,id,p,s,now,fields=None,scope=None):
     name,limit,interval=PROVIDERS[p]
     if _usage(c,p,now)>=limit:return False
-    r=c.execute('SELECT next FROM state WHERE trip=? AND provider=?',(id,p)).fetchone()
+    slot=p+'-'+scope if scope else p
+    r=c.execute('SELECT next FROM state WHERE trip=? AND provider=?',(id,slot)).fetchone()
     if r and r['next']>now:return False
-    delta=_due_date(s,now)
-    delay=interval if delta==0 else max(interval,3600 if -1<=delta<=1 else 6*3600)
-    if p in ('flightbyte','aviationstack','aerodatabox'):
-        # Preserve scarce free requests for the actual travel window.
-        delay=max(delay,1800 if delta==0 else 6*3600)
-    # Store the charge before network I/O. Restarting or switching keys never resets quotas.
+    delay=_poll_delay(p,s,now,fields or {},scope)
+    # Both AirLabs endpoints share one persisted request allowance.
     c.execute('INSERT INTO attempts VALUES(?,?)',(p,now))
-    c.execute('INSERT OR REPLACE INTO state VALUES(?,?,?,?)',(id,p,now+delay,'Checking'))
+    c.execute('INSERT OR REPLACE INTO state VALUES(?,?,?,?)',(id,slot,now+delay,'Checking'))
     return True
 def _merge(fields,values,p,now):
     changes=[]
@@ -329,11 +373,17 @@ def _work(id,s,p,key,fields,scope=None,historical=False):
     now=int(time.time())
     result={};note='Provider unavailable'
     try:
-        result=_board_request(s,key,fields,scope) if p=='mapflights' else _request(p,s,key,fields)
+        if p=='airlabs' and scope=='flight':
+            result=parse_airlabs_flight(_json('https://airlabs.co/api/v9/flight?'+urlencode({'api_key':key,'flight_iata':s['flight']})),s)
+        else:
+            result=_board_request(s,key,fields,scope) if p=='mapflights' else _request(p,s,key,fields)
         if historical:
-            # Recheck only the flight's timing fields, not its completed status or other details.
-            result={k:v for k,v in result.items() if k=='arrival_date' or k.endswith(('_scheduled','_est','_actual'))}
+            # Recheck timing and airport assignments only; do not change status or send old notifications.
+            result={k:v for k,v in result.items() if k in AIRPORT_FIELDS or k=='arrival_date' or k.endswith(('_scheduled','_est','_actual'))}
         note='Matched flight · '+str(len(result))+' fields' if result else 'No matching data'
+        if result and p!='weather':
+            reported=[label for k,label in (('dep_gate','dep gate'),('arr_gate','arr gate'),('belt','belt'),('checkin','check-in')) if k in result]
+            note+=' · '+(', '.join(reported) if reported else 'No gate/belt/desk reported')
     except (ValueError,OSError,TypeError,KeyError) as e:
         result={};note=(str(e).replace(key,'[redacted]') if key else str(e))[:100]
     finally:
@@ -377,8 +427,8 @@ def tick():
                 # Avoid spending scarce fallback calls if the airport board is current
                 # and the fields it can supply are already populated.
                 if p in ('aviationstack','aerodatabox') and all(_field(fields,k) and now-fields[k]['at']<900 for k in ('dep_gate','belt','status','registration','dep_scheduled','arr_scheduled')):continue
-                # Airport boards cannot supply FlightByte's confirmed runway times.
-                if p=='flightbyte' and all(_field(fields,k) and now-fields[k]['at']<900 for k in ('dep_gate','belt','status','registration','dep_scheduled','arr_scheduled','dep_runway_actual','arr_runway_actual')):continue
+                # Do not stop FlightByte when assignments first appear: gates/belts can change.
+                # _poll_delay conserves requests away from the travel windows.
                 if p=='mapflights':
                     if new_networks.api_budget.remaining(new_networks.MAP)>0:continue
                     scope=next((x for x in ('dep','arr') if (x=='dep' or s.get('arrival_date') or _field(fields,'arrival_date')) and not c.execute('SELECT 1 FROM state WHERE trip=? AND provider=? AND next>?',(id,p+'-'+x,now)).fetchone()),None)
@@ -386,9 +436,19 @@ def tick():
                     c.execute('INSERT INTO attempts VALUES(?,?)',(p,now))
                     delay=180 if _due_date(s,now)==0 else 1800
                     c.execute('INSERT OR REPLACE INTO state VALUES(?,?,?,?)',(id,p+'-'+scope,now+delay,'Checking'))
+                elif p=='airlabs':
+                    scope=None
+                    # Prefer a due single-flight lookup during the operational window,
+                    # then use the independent schedules slot on the next worker cycle.
+                    delta=_due_date(s,now)
+                    window=_airport_window(fields,now)
+                    live_due=(-1<=delta<=0 or window in ('departure','arrival')) and not c.execute(
+                        'SELECT 1 FROM state WHERE trip=? AND provider=? AND next>?',(id,'airlabs-flight',now)).fetchone()
+                    if live_due:scope='flight'
+                    if not _claim(c,id,p,s,now,fields,scope):continue
                 else:
                     scope=None
-                    if not _claim(c,id,p,s,now):continue
+                    if not _claim(c,id,p,s,now,fields):continue
                 _busy.add(p)
                 threading.Thread(target=_work,args=(id,s,p,key,fields,scope),daemon=True,name='tracker-'+p).start()
     # Existing ACARS engine stays alive; only explicitly enabled trips with
