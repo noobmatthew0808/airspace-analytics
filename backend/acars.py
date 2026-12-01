@@ -11,7 +11,7 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, quote
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
-from . import alerts, api_budget
+from . import alerts, api_budget, acars_archives
 
 PROVIDERS=('avio','vdliq','airframes','drama')
 NAMES={'avio':'AvioADSB','vdliq':'vdlIQ','airframes':'Airframes.io','drama':'ACARS Drama'}
@@ -33,6 +33,7 @@ _resolve_next=0.
 _trip_identity_cache={}
 _trip_identity_next=0.
 _trip_identity_busy=set()
+_airframes_anon_denied_until=0
 
 class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self,*args,**kwargs):return None
@@ -149,6 +150,9 @@ def _request(p,path='',params=None,key='',opener=None):
                 except (ValueError,TypeError):pass
             return json.loads(raw)
     except HTTPError as e:
+        global _airframes_anon_denied_until
+        if p=='airframes' and not key and e.code in (401,403):
+            with _lock:_airframes_anon_denied_until=time.monotonic()+21600
         if e.code==429:
             try:wait=max(INTERVAL[p],float(e.headers.get('Retry-After','900')))
             except (TypeError,ValueError,AttributeError):wait=900
@@ -291,7 +295,6 @@ def fetch(p,raw,kind,since,until,key,identity,history=True,opener=None):
         if history and path!='/recent':params['history']=1
         payload=_request(p,path,params,key,opener)
     elif p=='airframes':
-        if not key:raise ValueError('Airframes feeder API key required')
         if not hx and reg:
             airframe=_request(p,'/airframes/tail/'+quote(reg,safe=''),key=key,opener=opener)
             if isinstance(airframe,dict) and ident(airframe.get('tail'))==ident(reg):
@@ -429,8 +432,9 @@ def _apply_trip_hex(s,hx):
     if not re.fullmatch(r'[a-f0-9]{6}',hx or '') or s['identity'].get('hex'):return
     s['identity']['hex']=hx
     # A previous tail-only result must not prevent the ICAO archive query.
-    for p in ('vdliq','avio'):
-        state=s['providers'][p]
+    for p in ('vdliq','avio')+acars_archives.SOURCES:
+        state=s['providers'].get(p)
+        if state is None:continue
         state.pop('finished',None)
         state.pop('alternate_done',None)
         if state.get('last'):state['alternate_history']=True
@@ -494,7 +498,7 @@ def search_trip(owner,flight,reg,call,since,until,now=None,hexcode=''):
                  'touched':now,'tracking_until':0,'tracking_start':0,'notify_count':0,'notify_error':'',
                  'identity':{'reg':reg,'hex':hexcode if re.fullmatch(r'[a-f0-9]{6}',hexcode) else '','aliases':aliases,'trip_flight':datalink},
                  'identity_checked':True,'messages':[],
-                 'providers':{p:{'state':'Waiting','next':0,'last':0,'note':''} for p in PROVIDERS}}
+                 'providers':{p:{'state':'Waiting','next':0,'last':0,'note':''} for p in PROVIDERS+acars_archives.SOURCES}}
         _sessions[sid]=session
         return _public(session)
 
@@ -553,7 +557,7 @@ def _notify(s,rows,opener=None):
             with _lock:s['notify_error']='ntfy delivery failed; message remains visible in ACARS'
 
 def _available(p,key):
-    return bool(key) or p in ('avio','vdliq')
+    return bool(key) or p in ('avio','vdliq','airframes')
 
 def _save_test(p,key,ok,message):
     with alerts._lock,alerts.connect() as c:
@@ -566,10 +570,11 @@ def test(p):
     if not _available(p,key):raise ValueError('Save the API key first')
     with _lock:
         now=time.monotonic()
+        if p=='airframes' and not key and now<_airframes_anon_denied_until:raise ValueError('Anonymous access denied; eligible feeder key required (retry later)')
         wait=_cooldown(p)
         if p in _busy or p in _test_busy or wait:
             return {'ok':False,'pending':True,'retry_seconds':max(5,wait),'message':'Request in progress or cooldown. Next test in about '+str(max(5,wait))+' seconds. A successful search also verifies access.'}
-        _test_busy.add(p);_next[p]=now+(900 if p=='avio' and not key else INTERVAL[p])
+        _test_busy.add(p);_next[p]=now+(900 if p=='avio' and not key else 300 if p=='airframes' and not key else INTERVAL[p])
     try:
         if p=='avio':payload=_request(p,params={'limit':1},key=key)
         elif p=='vdliq':payload=_request(p,'/recent',{'limit':1},key)
@@ -708,6 +713,57 @@ def _work(p,s,key):
     finally:
         with _lock:_busy.discard(p)
 
+def _archive_work(p,s):
+    try:
+        with _lock:
+            since,until=s['since'],s['until']
+            identity=dict(s['identity'])
+        rows,note,complete=acars_archives.search(p,since,until,identity)
+        normalized=[]
+        for row in rows:
+            metadata_only=bool(row.get('metadata_only'))
+            candidate=dict(row)
+            if metadata_only:candidate['text']='Archive record'
+            m=_normal('vdliq',candidate)
+            if not m:continue
+            m['sources']=[p]
+            m['source_ids']={p:m['id']}
+            m['match']='exact'
+            if metadata_only:m['text']=''
+            normalized.append(m)
+        with _lock:
+            if _sessions.get(s['id']) is not s:return
+            state=s['providers'][p]
+            if (since,until)!=(s['since'],s['until']) or identity!=s['identity']:
+                state.update(state='Waiting',note='Flight identity or window changed; will retry')
+                return
+            _merge(s,normalized,time.time())
+            state.update(state='Connected' if complete else 'Limited',note=note,last=time.time(),matched=len(normalized),finished=complete)
+    except Exception as e:
+        with _lock:
+            if _sessions.get(s['id']) is s:
+                s['providers'][p].update(state='Limited',note='Archive search unavailable ('+type(e).__name__+')',last=time.time())
+    finally:
+        with _lock:_busy.discard(p)
+
+def _tick_archives(now,mono):
+    # Single archive scan across all trips; never download archives during flight.
+    for p in acars_archives.SOURCES:
+        for s in _sessions.values():
+            if s.get('trip') and s['until']>now and p in s['providers']:
+                s['providers'][p].update(state='Waiting',note='Archive search after flight window closes')
+    if any(p in _busy for p in acars_archives.SOURCES):return
+    for p in acars_archives.SOURCES:
+        if mono<_next.get(p,0):continue
+        due=[s for s in _sessions.values() if s.get('trip') and p in s['providers'] and s['until']<=now and not s['providers'][p].get('finished') and s['providers'][p]['next']<=mono]
+        if not due:continue
+        s=min(due,key=lambda s:s['providers'][p]['next'])
+        _next[p]=mono+1800
+        s['providers'][p].update(state='Checking',note='Searching bounded public archive',next=mono+1800)
+        _busy.add(p)
+        threading.Thread(target=_archive_work,args=(p,s),daemon=True,name='acars-archive-'+p).start()
+        break
+
 def tick():
     global _resolve_next,_trip_identity_next
     now=time.time();mono=time.monotonic()
@@ -729,7 +785,11 @@ def tick():
         if pending and not _resolving and mono>=_resolve_next and api_budget.remaining('adsb.fi')<=0:
             s=pending[0];_resolve_next=mono+60;_resolving.add(s['id'])
             threading.Thread(target=_resolve_session,args=(s,),daemon=True,name='airspace-acars-identity').start()
+        _tick_archives(now,mono)
         for p in PROVIDERS:
+            if p=='airframes' and not keys[p] and mono<_airframes_anon_denied_until:
+                for s in _sessions.values():s['providers'][p].update(state='Key required',note='Anonymous access denied; eligible feeder key needed')
+                continue
             if not _available(p,keys[p]):
                 for s in _sessions.values():s['providers'][p].update(state='Key required',note='Configure in Settings → APIs')
                 continue
@@ -741,7 +801,7 @@ def tick():
             due=[s for s in _sessions.values() if s['providers'][p]['next']<=mono and not s['providers'][p].get('finished') and (not s.get('trip') or s['since']<=now) and (s.get('identity_checked',True) or now-s['since']-s['hours']*3600>15)]
             if not due:continue
             s=min(due,key=lambda x:x['providers'][p]['next'])
-            delay=900 if p=='avio' and not keys[p] else INTERVAL[p]
+            delay=900 if p=='avio' and not keys[p] else 300 if p=='airframes' and not keys[p] else INTERVAL[p]
             _next[p]=mono+delay
             s['providers'][p].update(state='Checking',next=mono+delay)
             _busy.add(p)

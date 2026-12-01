@@ -441,10 +441,11 @@ def _capture_acars(c,id):
     # Only archive metadata for messages whose content is not explicitly public.
     # Avio-only messages are never retained beyond its live policy.
     for msg in data['messages']:
-        if 'vdliq' not in msg.get('sources',[]) or msg.get('match')=='text match':continue
+        allowed=[p for p in msg.get('sources',[]) if p in ('vdliq','vdliq_open','adsblol_archive')]
+        if not allowed or msg.get('match')=='text match':continue
         key=_acars_fingerprint(msg)
         saved={k:msg.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','public_category')}
-        saved['sources']=['vdliq']
+        saved['sources']=allowed
         saved['text']=msg.get('text','') if msg.get('public_category') in ('position','weather','oooi','ats_operational') else ''
         saved['archived']=True
         c.execute('INSERT OR IGNORE INTO acars_history VALUES(?,?,?,?)',(id,key,msg['timestamp'],json.dumps(saved)))
@@ -543,7 +544,7 @@ def tick():
         id=row['id'];s=json.loads(row['spec']);fields=json.loads(row['fields'])
         if not s['acars'] or not -2<=_due_date(s,now)<=1:continue
         window=_acars_window(s,fields)
-        if not window or not window[0]<=now<=window[1]+3600:continue
+        if not window or not window[0]<=now<=window[1]+36*3600:continue
         try:
             with _lock:_start_acars(id,s,fields,window)
         except (ValueError,OSError):pass

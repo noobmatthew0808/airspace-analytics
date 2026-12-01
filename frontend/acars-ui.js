@@ -5,7 +5,7 @@ const names={avio:'AvioADSB',vdliq:'vdlIQ',airframes:'Airframes.io',drama:'ACARS
 const cfg=[
  {id:'avio',name:names.avio,url:'https://avioadsb.org/docs/protocols/acars',hint:'Uses your existing AvioADSB key from ADS-B providers, or limited anonymous access. ACARS / VDL2 / HFDL, latest hour only.',reuse:true},
  {id:'vdliq',name:names.vdliq,url:'https://www.vdliq.com/api/docs',hint:'Free without ACARS feeding. Uses your saved ADSBiq key by default; no new key needed to try. If authentication fails, choose feeder-IP access below. History is searched by resolved registration or ICAO; free-tier requests are five minutes apart.'},
- {id:'airframes',name:names.airframes,url:'https://docs.airframes.io/api/authentication/',hint:'Free API key for active Airframes datalink feeders after at least seven days. Email api@airframes.io with your station ID. Historical and recent aircraft messages.'},
+ {id:'airframes',name:names.airframes,url:'https://docs.airframes.io/api/authentication/',hint:'Anonymous access is attempted; restricted endpoints need a free eligible feeder key after at least seven days. Email api@airframes.io with your station ID. Historical and recent aircraft messages.'},
  {id:'drama',name:names.drama,url:'https://acarsdrama.com/',hint:'Complimentary Jumpseat access for ACARS Drama feeders. Email feeders@acarsdrama.com once feeding, then obtain your Jumpseat API key. No paid subscription is required for eligible feeders.'}
 ];
 async function api(path,body){
@@ -37,7 +37,7 @@ export function mountAcarsSettings(host){
   const d=await api('/api/acars/settings');
   if(!host.isConnected)return;
   const drafts=[...host.querySelectorAll('form[data-acars-provider]')].map(f=>[f.dataset.acarsProvider,f.elements.key?.value||'']);
-  host.innerHTML='<details class="foldout alert-config" id="acarsProviderSettings"><summary><span>ACARS providers <small>Datalink messages</small></span></summary><div class="alert-config-stack alert-nested"><p class="alert-explainer">Free with your present ADS-B setup: AvioADSB and vdlIQ. No new keys needed initially. Airframes and ACARS Drama require separate eligibility and are hidden unless already configured.</p>'+cfg.filter(p=>['avio','vdliq'].includes(p.id)||d.providers?.[p.id]?.key_set).map(p=>settingsCard(p,d)).join('')+'</div></details>';
+  host.innerHTML='<details class="foldout alert-config" id="acarsProviderSettings"><summary><span>ACARS providers <small>Datalink messages</small></span></summary><div class="alert-config-stack alert-nested"><p class="alert-explainer">AvioADSB and vdlIQ use existing access. Flight Tracker also checks keyless public archives. Airframes anonymous access is tested; restricted sources require eligible feeder keys.</p>'+cfg.map(p=>settingsCard(p,d)).join('')+'</div></details>';
   for(const id of open){const el=host.querySelector('#'+id);if(el)el.open=true;}
   let working=false;
   for(const form of host.querySelectorAll('form[data-acars-provider]')){
