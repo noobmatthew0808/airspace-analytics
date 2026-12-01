@@ -44,6 +44,50 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(d['arrival_date'],self.day)
         self.assertFalse(t.parse_flightbyte(dict(p,date='2020-01-01'),self.s))
         self.assertFalse(t.parse_flightbyte(dict(p,arrival={'airport':{'iata':'LHR'}}),self.s))
+    def test_flightbyte_gate_and_runway_times_are_separate(self):
+        s=dict(self.s,flight='U2883',origin='LGW',destination='JER',date='2026-11-28')
+        def stamp(clock):return {'local':'2026-11-28T'+clock+':00'}
+        p={'carrierCode':'U2','flightNumber':'883','date':s['date'],
+           'departure':{'airport':{'iata':'LGW'},'times':{'scheduledGate':stamp('19:00'),'actualGate':stamp('18:55'),'actualRunway':stamp('19:04')}},
+           'arrival':{'airport':{'iata':'JER'},'times':{'scheduledGate':stamp('20:00'),'actualGate':stamp('19:46'),'actualRunway':stamp('19:42')}}}
+        d=t.parse_flightbyte(p,s)
+        for k,clock in [('dep_gate_actual','18:55'),('dep_runway_actual','19:04'),('arr_runway_actual','19:42'),('arr_gate_actual','19:46')]:
+            self.assertEqual(d[k],stamp(clock)['local'])
+        self.assertNotIn('dep_actual',d)
+        self.assertNotIn('arr_actual',d)
+        del p['arrival']['times']['actualRunway']
+        self.assertNotIn('arr_runway_actual',t.parse_flightbyte(p,s))
+    def test_flightbyte_utc_only_runway_uses_airport_zone(self):
+        p={'carrierCode':'BA','flightNumber':'123','date':self.day,
+           'departure':{'airport':{'iata':'LGW'},'times':{}},
+           'arrival':{'airport':{'iata':'BTS','timezone':'Europe/Bratislava'},'times':{'actualRunway':{'utc':'2026-11-28T19:42:00Z'}}}}
+        self.assertEqual(t.parse_flightbyte(p,self.s)['arr_runway_actual'],'2026-11-28T20:42:00+01:00')
+    def test_confirmed_times_do_not_get_overwritten_by_lower_priority(self):
+        f={}
+        self.assertEqual(t._merge(f,{'dep_runway_actual':'19:04'},'flightbyte',100),[('dep_runway_actual','19:04')])
+        self.assertEqual(t._merge(f,{'dep_runway_actual':'19:05'},'airlabs',4000),[])
+        self.assertEqual(f['dep_runway_actual']['value'],'19:04')
+        self.assertEqual(t._merge(f,{'dep_runway_actual':'19:06'},'flightbyte',4001),[('dep_runway_actual','19:06')])
+    def test_historical_timing_recheck_preserves_paused_trip_and_does_not_notify(self):
+        spec=dict(self.s,date=(date.today()-timedelta(days=3)).isoformat())
+        t.mutate({'action':'add',**spec})
+        t.save_key({'provider':'flightbyte','key':'test_key_12345'})
+        id=t.snapshot()['trips'][0]['id']
+        t.mutate({'action':'pause','id':id})
+        with patch.object(t.threading,'Thread') as thread:
+            try:
+                t.mutate({'action':'refresh_timing','id':id})
+                thread.assert_called_once()
+                self.assertTrue(thread.call_args.kwargs['kwargs']['historical'])
+                with self.assertRaises(ValueError):t.mutate({'action':'refresh_timing','id':id})
+            finally:t._busy.discard('flightbyte')
+        with patch.object(t,'_request',return_value={'dep_runway_actual':spec['date']+'T19:04:00','status':'Arrived'}):
+            t._work(id,spec,'flightbyte','test_key_12345',{},historical=True)
+        trip=t.snapshot()['trips'][0]
+        self.assertFalse(trip['active'])
+        self.assertNotIn('status',trip['fields'])
+        self.assertEqual(trip['events'][0]['field'],'dep_runway_actual')
+        self.assertEqual(trip['events'][0]['delivery'],'none')
     def test_aviationstack_and_airlabs_never_select_ambiguous_leg(self):
         r={'flight':{'iata':'BA123'},'flight_date':self.day,'departure':{'iata':'LGW','gate':'8'},'arrival':{'iata':'BTS','baggage':'4'}}
         self.assertEqual(t.parse_aviationstack({'data':[r]},self.s)['belt'],'4')
