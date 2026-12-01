@@ -175,7 +175,7 @@ def _normal(p,row):
     hexcode=str(row.get('hex') or row.get('icaoHex') or aircraft.get('icao') or '').lower()
     if not re.fullmatch(r'[0-9a-f]{6}',hexcode):hexcode=''
     endpoints=[str(row.get(x,'')).lower() for x in ('fromHex','toHex')]
-    protocol=str(row.get('type') or row.get('sourceType') or row.get('protocol') or '').upper()
+    protocol=str(row.get('link') or row.get('type') or row.get('sourceType') or row.get('protocol') or '').upper()
     if protocol in ('VDL','VDLM2','VDL MODE 2'):protocol='VDL2'
     return {'timestamp':stamp,'reg':reg,'flight':flight,'hex':hexcode,'endpoints':endpoints,
             'callsign':str(adsb.get('flight') or '').strip().upper()[:20],
@@ -264,12 +264,14 @@ def fetch(p,raw,kind,since,until,key,identity,history=True,opener=None):
         field={'reg':'tail','flight':'flight','hex':'hex'}[kind]
         value=raw
         if kind=='flight':
-            # The flight filter expects the datalink identifier, not the ATC callsign.
-            field,value=('hex',hx) if hx else ('tail',reg) if reg else ('q',raw)
+            # For a known published flight use the documented datalink flight filter,
+            # not text search for an ATC callsign.
+            flight=identity.get('trip_flight')
+            field,value=('hex',hx) if hx else ('tail',reg) if reg else ('flight',flight) if flight else ('q',raw)
         params.update({field:value,'limit':50})
         payload=_request(p,params=params,key=key,opener=opener)
         if since<until-3600:note='Provider retains only the latest hour.'
-        if kind=='flight' and not (hx or reg):note+=' Callsign unresolved; searching message text only.'
+        if kind=='flight' and not (hx or reg):note+=' Published flight identifier only.' if identity.get('trip_flight') else ' Callsign unresolved; searching message text only.'
     elif p=='vdliq':
         if reg and (not hx or identity.get('lookup_by')!='hex'):path='/tail/'+quote(reg,safe='')
         elif hx:path='/hex/'+quote(hx,safe='')
@@ -289,9 +291,10 @@ def fetch(p,raw,kind,since,until,key,identity,history=True,opener=None):
             if isinstance(airframe,dict) and ident(airframe.get('tail'))==ident(reg):
                 hx=str(airframe.get('icao') or '').lower()
                 if re.fullmatch(r'[a-f0-9]{6}',hx):identity['hex']=hx
-        if not re.fullmatch(r'[a-f0-9]{6}',hx):
-            return [],'Airframe ICAO unknown; search by registration or hex to query Airframes.'
-        params.update(icao=hx,since=_iso(since),until=_iso(until),aircraft='civil')
+        if re.fullmatch(r'[0-9a-f]{6}',hx):params['icao']=hx
+        elif identity.get('trip_flight'):params['flight']=identity['trip_flight']
+        else:return [],'Airframe ICAO unknown; search by registration or hex to query Airframes.'
+        params.update(since=_iso(since),until=_iso(until),aircraft='civil')
         payload=_request(p,'/messages',params,key,opener)
     else:
         if not key:raise ValueError('ACARS Drama feeder Jumpseat key required')
@@ -328,7 +331,7 @@ def fetch(p,raw,kind,since,until,key,identity,history=True,opener=None):
             if kind=='reg' and item['reg'] and ident(item['reg'])!=ident(reg):continue
             if not item['reg'] and reg:item['reg']=reg
             item['match']='linked airframe' if kind=='flight' else 'exact';result.append(item)
-        elif p=='avio' and kind=='flight' and not (hx or reg) and re.search(r'(?<![A-Z0-9])'+re.escape(raw)+r'(?![A-Z0-9])',item['text'].upper()):
+        elif p=='avio' and kind=='flight' and not (hx or reg or identity.get('trip_flight')) and re.search(r'(?<![A-Z0-9])'+re.escape(raw)+r'(?![A-Z0-9])',item['text'].upper()):
             item['match']='text match';result.append(item)
     return result,note
 
@@ -345,7 +348,7 @@ def _duplicate(a,b):
 
 def _prune(s,now):
     # Provider's one-hour retention is respected for Avio-only observations.
-    s['messages']=[m for m in s['messages'] if m['timestamp']>=s['since'] and
+    s['messages']=[m for m in s['messages'] if s['since']<=m['timestamp']<=s.get('until',float('inf')) and
                    (now-m['timestamp']<=3600 or any(p!='avio' for p in m['sources']))][:MAX_ROWS]
 
 def _merge(s,rows,now):
@@ -370,7 +373,7 @@ def _public(s):
             'since':s['since'],'tracking_until':s['tracking_until'],'notify_count':s['notify_count'],
             'notify_error':s['notify_error'],'identity':dict(s['identity']),
             'messages':[{k:v for k,v in m.items() if k not in ('source_ids','endpoints')} for m in s['messages']],
-            'providers':{p:dict(x,retry_seconds=_cooldown(p)) for p,x in s['providers'].items() if x['state']!='Key required'}}
+            'providers':{p:dict(x,retry_seconds=_cooldown(p)) for p,x in s['providers'].items() if s.get('trip') or x['state']!='Key required'}}
 
 def _clean_sessions(now):
     for id,s in list(_sessions.items()):
@@ -394,6 +397,42 @@ def search(data):
            'identity':identity,'identity_checked':kind!='flight' or bool(identity.get('reg') or identity.get('hex')),'messages':[],'providers':{p:{'state':'Waiting' if p in ('avio','vdliq') else 'Key required','next':0,'last':0,'note':''} for p in PROVIDERS}}
         _sessions[id]=s
         return _public(s)
+
+def search_trip(owner,flight,reg,call,since,until,now=None,hexcode=''):
+    """Private tracker session with a bounded absolute flight window.
+    No arbitrary user-supplied archive query or persistence of raw datalink content.
+    """
+    now=time.time() if now is None else now
+    if not (0<since<until<=since+36*3600):raise ValueError('Invalid flight message window')
+    raw,kind,_=_query({'query':reg or flight,'kind':'reg' if reg else 'flight','hours':24})
+    aliases=[flight_ident(x) for x in (flight,call) if x]
+    m=re.fullmatch(r'([A-Z0-9]{2})(\d{1,5})([A-Z]?)',flight)
+    datalink=m[1]+m[2].zfill(4)+m[3] if m else flight
+    with _lock:
+        _clean_sessions(now)
+        for session in _sessions.values():
+            if session.get('trip')==owner and (session['query'],session['kind'])==(raw,kind):
+                session['touched']=now
+                if until>session['until']+60 or since<session['since']-60:
+                    for provider in session['providers'].values():provider.pop('finished',None)
+                session['until']=until
+                session['since']=since
+                session['identity']['aliases']=aliases
+                if re.fullmatch(r'[a-f0-9]{6}',hexcode):session['identity']['hex']=hexcode
+                _prune(session,now)
+                return _public(session)
+        # Replace only this trip's old identity, never another trip or a manual search.
+        for sid,session in list(_sessions.items()):
+            if session.get('trip')==owner:del _sessions[sid]
+        if len(_sessions)>=MAX_SESSIONS:raise ValueError('Too many active ACARS searches')
+        sid=secrets.token_hex(12)
+        session={'id':sid,'trip':owner,'query':raw,'kind':kind,'hours':24,'since':since,'until':until,
+                 'touched':now,'tracking_until':0,'tracking_start':0,'notify_count':0,'notify_error':'',
+                 'identity':{'reg':reg,'hex':hexcode if re.fullmatch(r'[a-f0-9]{6}',hexcode) else '','aliases':aliases,'trip_flight':datalink},
+                 'identity_checked':True,'messages':[],
+                 'providers':{p:{'state':'Waiting','next':0,'last':0,'note':''} for p in PROVIDERS}}
+        _sessions[sid]=session
+        return _public(session)
 
 def read(id=''):
     with _lock:
@@ -488,15 +527,20 @@ def _work(p,s,key):
         now=time.time()
         with _lock:
             first=not s['providers'][p]['last']
-            since=s['since'] if first else max(s['since'],s['providers'][p]['last']-600)
+            until=min(now,s.get('until',now))
+            historical=bool(s.get('trip') and until<now)
+            since=s['since'] if first or historical else max(s['since'],s['providers'][p]['last']-600)
             identity=dict(s['identity'])
+        if s.get('trip') and p=='avio' and until<now-3600:
+            with _lock:s['providers'][p].update(state='Limited',note='Live only: the flight is outside the one-hour history.',last=now,matched=0,finished=True)
+            return
         # Try current identity again when a flight is first acquired.
-        if s['kind']=='flight' and not (identity.get('hex') or identity.get('reg')):
+        if not s.get('trip') and s['kind']=='flight' and not (identity.get('hex') or identity.get('reg')):
             identity=_identity(s['query'],s['kind'])
         # The datalink flight identifier often differs from the ATC callsign.
         # One bounded documented Avio aircraft lookup can resolve the airframe;
         # the next scheduled datalink query uses that registration/hex.
-        if not first and p=='avio' and s['kind']=='flight' and not (identity.get('hex') or identity.get('reg')) and s['providers'][p].get('resolved_attempt',0)<now-900:
+        if not s.get('trip') and not first and p=='avio' and s['kind']=='flight' and not (identity.get('hex') or identity.get('reg')) and s['providers'][p].get('resolved_attempt',0)<now-900:
             with _lock:s['providers'][p]['resolved_attempt']=now
             try:
                 from . import flights_live
@@ -524,7 +568,7 @@ def _work(p,s,key):
                 first=True;since=s['since']
         if p=='vdliq' and identity.get('reg') and identity.get('hex') and s['providers'][p].get('alternate_history'):
             identity['lookup_by']='hex';first=True;since=s['since']
-        rows,note=fetch(p,s['query'],s['kind'],since,now,key,identity,first)
+        rows,note=fetch(p,s['query'],s['kind'],since,until,key,identity,first or historical)
         if not note.startswith(('Airframe ICAO unknown','Registration needed')):
             _save_test(p,key,True,'Message endpoint verified by background search')
         with _lock:
@@ -542,11 +586,13 @@ def _work(p,s,key):
             fresh=_merge(s,rows,now)
             # A missing identity is not a successful archive search.
             state='Limited' if ('Callsign unresolved' in note or note.startswith(('Airframe ICAO unknown','Registration needed','No resolved airframe'))) else 'Connected'
-            s['providers'][p].update(state=state,last=now,note=note,matched=len(rows),identity=(identity.get('reg'),identity.get('hex')))
+            s['providers'][p].update(state=state,last=now,note=note or ('No matching messages returned' if not rows else 'Matching messages received'),matched=len(rows),identity=(identity.get('reg'),identity.get('hex')))
+            if historical and state=='Connected':s['providers'][p]['finished']=True
             if p=='vdliq':
                 if identity.get('lookup_by')=='hex':s['providers'][p].update(alternate_history=False,alternate_done=True)
                 elif first and not rows and identity.get('reg') and identity.get('hex') and not s['providers'][p].get('alternate_done'):
                     s['providers'][p]['alternate_history']=True
+                    s['providers'][p].pop('finished',None)
                     s['providers'][p]['note']+=' No tail matches; ICAO archive lookup at next interval.'
         # Delivery is separate from fetching, so slow notifications cannot block data sources.
         with _lock:
@@ -580,7 +626,7 @@ def tick():
                 for s in _sessions.values():
                     if s['providers'][p]['state'] in ('Waiting','Key required','Cooling down'):s['providers'][p].update(state='Cooling down',note='Waiting for provider allowance')
                 continue
-            due=[s for s in _sessions.values() if s['providers'][p]['next']<=mono and (s.get('identity_checked',True) or now-s['since']-s['hours']*3600>15)]
+            due=[s for s in _sessions.values() if s['providers'][p]['next']<=mono and not s['providers'][p].get('finished') and (not s.get('trip') or s['since']<=now) and (s.get('identity_checked',True) or now-s['since']-s['hours']*3600>15)]
             if not due:continue
             s=min(due,key=lambda x:x['providers'][p]['next'])
             delay=900 if p=='avio' and not keys[p] else INTERVAL[p]

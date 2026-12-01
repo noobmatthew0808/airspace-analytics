@@ -35,3 +35,9 @@ assert.match(luton,/Baggage belt<\/span><strong>4<\/strong>/);
 assert.match(luton,/Arrival gate<\/span><strong>2<\/strong>/);
 const diagnostics=tripMarkup({...dated,fields:{},sources:[{provider:'airlabs-flight',note:'Matched flight'}]});
 assert.match(diagnostics,/AirLabs · flight details/);
+
+const ac=tripMarkup({...dated,date:new Date().toISOString().slice(0,10),active:false,acars:true,fields:{},acars_status:'Searching G-EZDL',acars_sources:{vdliq:{state:'Unavailable',note:'HTTP 401',matched:0},avio:{state:'Limited',note:'Live only'}},messages:[]});
+assert.match(ac,/Recheck ACARS/);
+assert.match(ac,/HTTP 401/);
+assert.match(ac,/vdlIQ/);
+assert.match(ac,/Searching G-EZDL/);

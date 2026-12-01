@@ -161,3 +161,16 @@ class TrackerTests(unittest.TestCase):
         self.assertEqual(f['dep_gate']['value'],'14')
         self.assertEqual(f['belt']['value'],'4')
         self.assertEqual(t._merge(f,{'belt':'5'},'flightbyte',300),[('belt','5')])
+
+    def test_acars_window_overnight_and_legacy_airport_zones(self):
+        fields={'dep_scheduled':{'value':'2026-12-15T23:30:00'},'arr_scheduled':{'value':'2026-12-16T03:00:00'}}
+        s=dict(self.s,origin='LTN',destination='TAT')
+        start,end=t._acars_window(s,fields)
+        self.assertEqual(datetime.fromtimestamp(start,timezone.utc).isoformat(),'2026-12-15T22:30:00+00:00')
+        self.assertEqual(datetime.fromtimestamp(end,timezone.utc).isoformat(),'2026-12-16T02:30:00+00:00')
+        self.assertIsNone(t._acars_window(s,{}))
+    def test_tracker_passes_registration_and_published_flight(self):
+        fields={'registration':{'value':'G-EZDL'},'callsign':{'value':'EZY883'}}
+        with patch.object(t.acars,'search_trip',return_value={'id':'session'}) as search,patch.object(t,'_sessions',{}):
+            t._start_acars('trip',self.s,fields,(100,200))
+            search.assert_called_once_with('trip','BA123','G-EZDL','EZY883',100,200)

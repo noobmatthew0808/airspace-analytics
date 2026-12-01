@@ -23,6 +23,14 @@ function boardLinks(t){
  }).filter(Boolean);
  return links.length?`<div class="ft-controls">${links.join(' ')}</div>`:'';
 }
+const acarsNames={avio:'AvioADSB',vdliq:'vdlIQ',airframes:'Airframes.io',drama:'ACARS Drama'};
+function acarsMarkup(t){
+ if(!t.acars)return '<p class="muted">Enable ACARS below to collect messages for this flight.</p>';
+ const age=(Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000;
+ const messages=(t.messages||[]).map(m=>`<div><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')} · ${esc((m.sources||[]).map(p=>acarsNames[p]||p).join(', '))}</small><p>${esc(m.text)}</p></div>`).join('');
+ const sources=Object.entries(t.acars_sources||{}).map(([p,x])=>`<div class="ft-source"><b>${esc(acarsNames[p]||p)}</b><small>${esc(x.state)} · ${esc(x.note||'')}${x.matched!=null?' · '+esc(x.matched)+' matches':''}${x.retry_seconds?' · retry '+esc(x.retry_seconds)+'s':''}</small></div>`).join('');
+ return `<p class="muted">${esc(t.acars_status||'Waiting for flight data')}</p>${messages?`<div class="ft-messages">${messages}</div>`:''}${sources}${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}<p class="tiny muted">AvioADSB: live one-hour window. vdlIQ: archive subject to access and coverage. <a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">Free daily archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer">Airframes archive</a></p>`;
+}
 function tripMarkup(t){
  const v=k=>val(t,k);
  const timing=(pre,airport)=>{
@@ -42,7 +50,7 @@ function tripMarkup(t){
  ${t.live?`<div class="ft-live"><b>${esc(t.live.status)}</b><small> · ${esc(t.live.source)} · ${esc(time(t.live.last_observed_at))} UK</small></div>`:''}
  <details class="ft-detail" data-section="timeline" open><summary>Flight timeline <span>${t.events.length}</span></summary>${t.events.length?`<div class="ft-timeline">${t.events.map(e=>`<div><i></i><section><strong>${esc(labels[e.field]||e.field)} · ${esc(e.value)}</strong><small>${esc(time(e.at))} UK · ${esc(name(e.source))}${e.delivery==='sent'?' · Notified':e.delivery==='failed'?' · Notification failed':''}</small></section></div>`).join('')}</div>`:'<p class="muted">Flight changes will appear here as they are reported.</p>'}</details>
  <details class="ft-detail" data-section="weather"><summary>Airport weather</summary><div class="ft-weather">${['dep','arr'].map((k,i)=>`<div><b>${esc(i?t.destination:t.origin)}</b><p>${esc(v(k+'_weather')||'No METAR available yet')}</p>${source(t,k+'_weather')}</div>`).join('')}</div></details>
- <details class="ft-detail" data-section="acars"><summary>Live ACARS <span>${(t.messages||[]).length}</span></summary>${!t.acars?'<p class="muted">Enable ACARS below to collect messages for this flight.</p>':(t.messages||[]).length?`<div class="ft-messages">${t.messages.map(m=>`<div><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')}</small><p>${esc(m.text)}</p></div>`).join('')}</div>`:'<p class="muted">Waiting for a matched aircraft or callsign and available datalink messages.</p>'}</details>
+ <details class="ft-detail" data-section="acars"><summary>Live ACARS <span>${(t.messages||[]).length}</span></summary>${acarsMarkup(t)}</details>
  <details class="ft-detail" data-section="sources"><summary>Data sources</summary>${t.sources.length?t.sources.map(s=>`<div class="ft-source"><b>${esc(s.provider==='airlabs'?'AirLabs · schedules':name(s.provider))}</b><small>${esc(s.note)}</small></div>`).join(''):'<p class="muted">Waiting for the background worker.</p>'}<p class="tiny muted">Data: map.flights. Flight data (c) map.flights, adsb.fi; attribution required. Contains information from Mictronics Aircraft Database under ODC Attribution License (ODC-BY 1.0) and plane-alert-db (sdr-enthusiasts) under ODbL 1.0.</p></details>
  <footer class="ft-controls"><label><input type="checkbox" data-opt="notify" ${t.notify?'checked':''}> Push alerts</label><label><input type="checkbox" data-opt="acars" ${t.acars?'checked':''}> ACARS</label><button class="btn small" data-action="${t.active?'pause':'resume'}">${t.active?'Pause':'Resume'}</button>${!t.active&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)>=0&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)<=7?'<button class="btn small" data-action="refresh_timing">Recheck details</button>':''}<button class="btn small" data-action="delete">Remove</button></footer></article>`;
 }
@@ -63,7 +71,7 @@ function renderData(d){
  host.querySelector('.ft-count').textContent=d.trips.filter(t=>t.active).length+' active';
 }
 async function refresh(g=generation){if(updating)return;updating=true;try{const d=await api('');if(g===generation&&host?.isConnected)renderData(d)}catch(e){if(g===generation&&host)host.querySelector('.ft-feedback').textContent=e.message}finally{updating=false}}
-async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Flight details recheck started. See Data sources for the result.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
+async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Flight details recheck started. See Data sources for the result.':data.action==='refresh_acars'?'ACARS recheck started. See Live ACARS for provider results.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
 export function stopTrackerPage(){generation++;if(timer)clearInterval(timer);timer=null;host=null;}
 export async function renderTrackerPage(){
  stopTrackerPage();const g=generation;const page=document.querySelector('#page');
