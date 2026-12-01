@@ -41,6 +41,7 @@ def db():
         CREATE TABLE IF NOT EXISTS attempts(provider TEXT NOT NULL, at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS state(trip TEXT, provider TEXT, next INTEGER, note TEXT, PRIMARY KEY(trip,provider));
         CREATE TABLE IF NOT EXISTS timeline(id INTEGER PRIMARY KEY, trip TEXT, field TEXT, value TEXT, source TEXT, at INTEGER, delivery TEXT DEFAULT 'none');
+        CREATE TABLE IF NOT EXISTS acars_history(trip TEXT, fingerprint TEXT, observed REAL, message TEXT NOT NULL, PRIMARY KEY(trip,fingerprint));
         """)
         try:os.chmod(PATH,0o600)
         except OSError:pass
@@ -117,16 +118,16 @@ def mutate(data):
             row=c.execute('SELECT * FROM trips WHERE id=?',(id,)).fetchone()
             if not row:raise ValueError('Flight not found')
             if action=='delete':
-                for table,col in (('trips','id'),('timeline','trip'),('state','trip')):c.execute('DELETE FROM '+table+' WHERE '+col+'=?',(id,))
+                for table,col in (('trips','id'),('timeline','trip'),('state','trip'),('acars_history','trip')):c.execute('DELETE FROM '+table+' WHERE '+col+'=?',(id,))
                 _stop_acars(id)
             elif action in ('pause','resume'):
                 if action=='resume' and c.execute('SELECT count(*) FROM trips WHERE active=1 AND id<>?',(id,)).fetchone()[0]>=8:raise ValueError('Maximum eight active trips')
                 c.execute('UPDATE trips SET active=? WHERE id=?',(int(action=='resume'),id))
-                if action=='pause':_stop_acars(id)
+                if action=='pause':_capture_acars(c,id);_stop_acars(id)
             elif action=='options':
                 spec=json.loads(row['spec']);spec.update(notify=data.get('notify') is True,acars=data.get('acars') is True)
                 c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(spec),id))
-                if not spec['acars']:_stop_acars(id)
+                if not spec['acars']:_capture_acars(c,id);_stop_acars(id)
             elif action=='refresh_acars':
                 spec=json.loads(row['spec']);now=int(time.time())
                 if not spec['acars']:raise ValueError('Enable ACARS for this flight first')
@@ -134,6 +135,7 @@ def mutate(data):
                 fields=json.loads(row['fields'])
                 window=_acars_window(spec,fields)
                 if not window or window[0]>now:raise ValueError('Flight time not known or flight is not yet near departure')
+                _capture_acars(c,id)
                 _stop_acars(id)
                 _start_acars(id,spec,fields,window)
             elif action=='refresh_timing':
@@ -425,6 +427,35 @@ def _work(id,s,p,key,fields,scope=None,historical=False):
 def _mapkey():
     with alerts._lock,alerts.connect() as c:
         return alerts._mapflights_key(c) if alerts._provider_tests(c).get('mapflights',{}).get('ok') else ''
+def _acars_fingerprint(m):
+    import hashlib
+    value=json.dumps([round(m.get('timestamp',0),2),m.get('reg',''),m.get('flight',''),
+                      m.get('label',''),m.get('text','')],ensure_ascii=False)
+    return hashlib.sha256(value.encode()).hexdigest()
+
+def _capture_acars(c,id):
+    session=_sessions.get(id)
+    if not session:return
+    data=acars.peek_trip(session[1])
+    if not data:return
+    # Only archive metadata for messages whose content is not explicitly public.
+    # Avio-only messages are never retained beyond its live policy.
+    for msg in data['messages']:
+        if 'vdliq' not in msg.get('sources',[]) or msg.get('match')=='text match':continue
+        key=_acars_fingerprint(msg)
+        saved={k:msg.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','public_category')}
+        saved['sources']=['vdliq']
+        saved['text']=msg.get('text','') if msg.get('public_category') in ('position','weather','oooi','ats_operational') else ''
+        saved['archived']=True
+        c.execute('INSERT OR IGNORE INTO acars_history VALUES(?,?,?,?)',(id,key,msg['timestamp'],json.dumps(saved)))
+    c.execute('DELETE FROM acars_history WHERE trip=? AND fingerprint NOT IN (SELECT fingerprint FROM acars_history WHERE trip=? ORDER BY observed DESC LIMIT 500)',(id,id))
+
+def _saved_acars(c,id,live):
+    found={_acars_fingerprint(m):m for m in live}
+    for row in c.execute('SELECT fingerprint,message FROM acars_history WHERE trip=? ORDER BY observed DESC LIMIT 500',(id,)):
+        if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['message'])
+    return sorted(found.values(),key=lambda m:m.get('timestamp',0),reverse=True)[:100]
+
 def _stop_acars(id):
     old=_sessions.pop(id,None)
     if old:acars.stop({'id':old[1]})
@@ -465,6 +496,10 @@ def tick():
         keys=_keys(c)
         rows=c.execute('SELECT * FROM trips WHERE active=1').fetchall()
         c.execute('DELETE FROM attempts WHERE at<?',(now-32*86400,))
+        c.execute('DELETE FROM acars_history WHERE observed<?',(now-7*86400,))
+        for id,session in list(_sessions.items()):
+            _capture_acars(c,id)
+            if not acars.peek_trip(session[1]):_sessions.pop(id,None)
         # Keep provider-derived flight data for at most seven days after the last update.
         c.execute("DELETE FROM timeline WHERE at<?",(now-7*86400,))
         for row in c.execute('SELECT id,fields FROM trips').fetchall():
@@ -554,8 +589,10 @@ def snapshot():
                     try:
                         messages=acars.read(session[1])
                         item['messages']=messages['messages'][:100];item['acars_sources']=messages['providers']
-                        item['acars_status']='Searching '+messages['query']+' · '+str(len(messages['messages']))+' messages'
+                        ident=messages.get('identity',{})
+                        item['acars_status']='Searching '+messages['query']+(' / '+ident['hex'].upper() if ident.get('hex') else ' · resolving ICAO')+' · '+str(len(messages['messages']))+' live matches'
                     except ValueError:pass
+                item['messages']=_saved_acars(c,id,item.get('messages',[]))
             result.append(item)
         existing=[dict(x) for x in result]
     # No network request when opening tracker: use the existing log cache.
