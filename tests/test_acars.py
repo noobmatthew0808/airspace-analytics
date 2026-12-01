@@ -175,3 +175,17 @@ class AcarsTests(unittest.TestCase):
             acars._work('avio',session,'key')
             fetch.assert_not_called()
             self.assertEqual(session['providers']['avio']['state'],'Limited')
+
+    def test_trip_airframes_flight_filter(self):
+        s=acars.search_trip('trip','U2883','','',self.now-3600,self.now+3600,self.now)
+        row=dict(self.msg(),tail='',flight='U20883')
+        result,_=acars.fetch('airframes','U2883','flight',self.now-3600,self.now,'key',s['identity'],opener=self.opener([row]))
+        self.assertEqual(len(result),1)
+        self.assertEqual(parse_qs(urlsplit(self.calls[0].full_url).query)['flight'],['U20883'])
+    def test_historical_tail_miss_preserves_hex_fallback(self):
+        a=acars.search_trip('trip','U2883','G-EZDL','EZY883',self.now-3*86400,self.now-3*86400+7200,self.now,hexcode='abcdef')
+        session=acars._sessions[a['id']]
+        with patch.object(acars,'fetch',return_value=([],'')),patch.object(acars,'_save_test'):
+            acars._work('vdliq',session,'key')
+            self.assertTrue(session['providers']['vdliq']['alternate_history'])
+            self.assertFalse(session['providers']['vdliq'].get('finished',False))
