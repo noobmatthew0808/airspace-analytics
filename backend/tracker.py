@@ -112,21 +112,30 @@ def mutate(data):
             if c.execute('SELECT count(*) FROM trips').fetchone()[0]>=100:raise ValueError('Remove older tracked flights first')
             if c.execute('SELECT count(*) FROM trips WHERE active=1').fetchone()[0]>=8:raise ValueError('Maximum eight active trips')
             c.execute('INSERT INTO trips(id,spec) VALUES(?,?)',(uuid.uuid4().hex,json.dumps(spec)))
-        elif action in ('pause','resume','delete','options','refresh','refresh_timing'):
+        elif action in ('pause','resume','delete','options','refresh','refresh_timing','refresh_acars'):
             id=str(data.get('id',''))
             row=c.execute('SELECT * FROM trips WHERE id=?',(id,)).fetchone()
             if not row:raise ValueError('Flight not found')
             if action=='delete':
                 for table,col in (('trips','id'),('timeline','trip'),('state','trip')):c.execute('DELETE FROM '+table+' WHERE '+col+'=?',(id,))
-                _sessions.pop(id,None)
+                _stop_acars(id)
             elif action in ('pause','resume'):
                 if action=='resume' and c.execute('SELECT count(*) FROM trips WHERE active=1 AND id<>?',(id,)).fetchone()[0]>=8:raise ValueError('Maximum eight active trips')
                 c.execute('UPDATE trips SET active=? WHERE id=?',(int(action=='resume'),id))
-                if action=='pause':_sessions.pop(id,None)
+                if action=='pause':_stop_acars(id)
             elif action=='options':
                 spec=json.loads(row['spec']);spec.update(notify=data.get('notify') is True,acars=data.get('acars') is True)
                 c.execute('UPDATE trips SET spec=? WHERE id=?',(json.dumps(spec),id))
-                if not spec['acars']:_sessions.pop(id,None)
+                if not spec['acars']:_stop_acars(id)
+            elif action=='refresh_acars':
+                spec=json.loads(row['spec']);now=int(time.time())
+                if not spec['acars']:raise ValueError('Enable ACARS for this flight first')
+                if not -7<=_due_date(spec,now)<=0:raise ValueError('ACARS recheck is available within seven days')
+                fields=json.loads(row['fields'])
+                window=_acars_window(spec,fields)
+                if not window or window[0]>now:raise ValueError('Flight time not known or flight is not yet near departure')
+                _stop_acars(id)
+                _start_acars(id,spec,fields,window)
             elif action=='refresh_timing':
                 # One manual, quota-limited historical lookup; do not resume the trip.
                 spec=json.loads(row['spec']);now=int(time.time())
@@ -406,6 +415,35 @@ def _work(id,s,p,key,fields,scope=None,historical=False):
 def _mapkey():
     with alerts._lock,alerts.connect() as c:
         return alerts._mapflights_key(c) if alerts._provider_tests(c).get('mapflights',{}).get('ok') else ''
+def _stop_acars(id):
+    old=_sessions.pop(id,None)
+    if old:acars.stop({'id':old[1]})
+
+def _acars_instant(fields,keys,airport):
+    # UTC fields are preferred. Only use known airport zones for legacy naive values.
+    found=_instant(fields,keys)
+    if found is not None:return found
+    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava'}
+    if airport not in zones:return None
+    for k in keys:
+        try:
+            dt=datetime.fromisoformat(_field(fields,k))
+            return dt.replace(tzinfo=ZoneInfo(zones[airport])).timestamp()
+        except (ValueError,TypeError,KeyError):pass
+    return None
+
+def _acars_window(s,fields):
+    dep=_acars_instant(fields,('dep_window_actual','dep_gate_actual','dep_window_runway_actual','dep_runway_actual','dep_window_estimated','dep_est','dep_window_scheduled','dep_scheduled'),s['origin'])
+    arr=_acars_instant(fields,('arr_window_actual','arr_gate_actual','arr_window_runway_actual','arr_runway_actual','arr_window_estimated','arr_est','arr_window_scheduled','arr_scheduled'),s['destination'])
+    if dep is None or arr is None or not 0<arr-dep<=34*3600:return None
+    return (dep-3600,arr+1800)
+
+def _start_acars(id,s,fields,window):
+    reg=_field(fields,'registration');call=_field(fields,'callsign')
+    result=acars.search_trip(id,s['flight'],reg,call,*window)
+    _sessions[id]=(reg or s['flight'],result['id'])
+    return result
+
 def tick():
     now=int(time.time())
     mapkey=_mapkey()
@@ -421,7 +459,7 @@ def tick():
         for row in rows:
             id=row['id'];s=json.loads(row['spec']);fields=json.loads(row['fields'])
             if _due_date(s,now)<-2:
-                c.execute('UPDATE trips SET active=0 WHERE id=?',(id,));_sessions.pop(id,None);continue
+                c.execute('UPDATE trips SET active=0 WHERE id=?',(id,));continue
             for p,key in {**keys,'mapflights':mapkey,'weather':''}.items():
                 if p not in PROVIDERS or p in _busy or not _eligible(s,p,now) or (p!='weather' and not key):continue
                 # Avoid spending scarce fallback calls if the airport board is current
@@ -451,22 +489,16 @@ def tick():
                     if not _claim(c,id,p,s,now,fields):continue
                 _busy.add(p)
                 threading.Thread(target=_work,args=(id,s,p,key,fields,scope),daemon=True,name='tracker-'+p).start()
-    # Existing ACARS engine stays alive; only explicitly enabled trips with
-    # a provider-matched registration/callsign are followed, near travel day.
+    # Flight-specific sessions remain active through overnight arrival.
     for row in rows:
         id=row['id'];s=json.loads(row['spec']);fields=json.loads(row['fields'])
-        if not s['acars'] or not -1<=_due_date(s,now)<=0:continue
-        query=_field(fields,'callsign') or _field(fields,'registration')
-        if not query:continue
-        kind='flight' if _field(fields,'callsign') else 'reg'
+        if not s['acars'] or not -2<=_due_date(s,now)<=1:continue
+        window=_acars_window(s,fields)
+        if not window or not window[0]<=now<=window[1]+3600:continue
         try:
-            with _lock:session=_sessions.get(id)
-            if session and session[0]==query:
-                try:acars.read(session[1]);continue
-                except ValueError:pass
-            result=acars.search({'query':query,'kind':kind,'hours':6})
-            with _lock:_sessions[id]=(query,result['id'])
+            with _lock:_start_acars(id,s,fields,window)
         except (ValueError,OSError):pass
+
 def deliver():
     with _lock,db() as c:
         row=c.execute("SELECT t.*,s.spec,s.active FROM timeline t JOIN trips s ON t.trip=s.id WHERE delivery='pending' ORDER BY t.id LIMIT 1").fetchone()
@@ -501,11 +533,15 @@ def snapshot():
                 if _norm(live.get('callsign'))==_norm(call) and 0<=now-(live.get('last_observed_at') or 0)<=120:
                     item['live']={k:live.get(k) for k in ('status','source','hex','last_observed_at')}
             session=_sessions.get(id)
-            if session and item['active'] and s['acars']:
-                try:
-                    messages=acars.read(session[1])
-                    item['messages']=messages['messages'][:30];item['acars_sources']=messages['providers']
-                except ValueError:pass
+            if s['acars']:
+                window=_acars_window(s,fields)
+                item['acars_status']='Awaiting scheduled flight times' if not window else 'Waiting for departure window' if now<window[0] else 'Recheck ACARS to search the flight history' if now>window[1] else 'Waiting for ACARS provider worker'
+                if session:
+                    try:
+                        messages=acars.read(session[1])
+                        item['messages']=messages['messages'][:100];item['acars_sources']=messages['providers']
+                        item['acars_status']='Searching '+messages['query']+' · '+str(len(messages['messages']))+' messages'
+                    except ValueError:pass
             result.append(item)
         existing=[dict(x) for x in result]
     # No network request when opening tracker: use the existing log cache.
