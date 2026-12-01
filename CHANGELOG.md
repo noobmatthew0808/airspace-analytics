@@ -1,3 +1,7 @@
+# v1.10.62 — Compact Flight Tracker and ACARS summaries
+
+- Add independent Groq summaries for eligible public datalink content, local fallback for unknown or private messages, persistent bounded usage and summary cache, separate per-flight ACARS notifications with historical suppression and exact LAN deep links, and private server-side key setup/test. No changes to existing ACARS provider adapters, archives, or polling. Show compact bold summaries over smaller raw text, group flights over 24 hours away, and align date/checkbox controls. No key committed. Existing provider retention restrictions remain.
+
 # v1.10.61 — Free public ACARS archives
 
 - Add bounded automatic flight-specific searches of published ADSB.lol compressed datalink archives and vdlIQ public Parquet exports, with identity/time filters, metadata-only handling for raw archives, integrity and size limits, and explicit dependency/coverage diagnostics. Allow anonymous Airframes attempts with authentication denial backoff, expose all provider configuration cards, and retain eligible archive records locally. Recheck public releases after arrival; no paid subscription or silent dependency installation.

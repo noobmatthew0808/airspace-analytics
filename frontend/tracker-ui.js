@@ -10,7 +10,7 @@ async function api(path,body){
  const res=await fetch('/api/tracker'+path,{cache:'no-store',...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})});
  const d=await res.json();if(!res.ok)throw Error(d.error||'Request failed');return d;
 }
-let generation=0,timer=null,host=null,updating=false;
+let generation=0,timer=null,host=null,updating=false,linkedTrip='',linkedMessage='',linkOpened=false;
 const val=(t,k)=>t.fields?.[k]?.value||'';
 const source=(t,k)=>t.fields?.[k]?`<small title="Last received ${esc(time(t.fields[k].at))} UK">${esc(name(t.fields[k].source))} · ${esc(time(t.fields[k].at))}</small>`:'<small>Not reported</small>';
 const status=t=>!t.active?'Paused / completed':val(t,'status')||'Awaiting flight data';
@@ -25,11 +25,20 @@ function boardLinks(t){
 }
 const acarsNames={avio:'AvioADSB',vdliq:'vdlIQ',airframes:'Airframes.io',drama:'ACARS Drama',vdliq_open:'vdlIQ Open Data',adsblol_archive:'ADSB.lol Open Data'};
 function acarsMarkup(t){
- if(!t.acars)return '<p class="muted">Enable ACARS below to collect messages for this flight.</p>';
+ if(!t.acars)return '<p class="muted">ACARS disabled</p>';
  const age=(Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000;
- const messages=(t.messages||[]).map(m=>`<div><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')} · ${esc((m.sources||[]).map(p=>acarsNames[p]||p).join(', '))}</small><p>${esc(m.text||'Message metadata retained; content not archived.')}</p></div>`).join('');
+ const messages=(t.messages||[]).map(m=>`<div data-message="${esc(m.summary_key||'')}"><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')} · ${esc((m.sources||[]).map(p=>acarsNames[p]||p).join(', '))}</small><strong class="ft-acars-summary">${esc(m.summary||'Datalink message received')}</strong><small class="ft-acars-kind">${esc(m.summary_kind==='AI'?'AI summary':'Local summary')}${m.notification==='sent'?' · Notified':m.notification==='failed'?' · Push failed':''}</small><p class="ft-acars-raw">${esc(m.text||'Message metadata retained; content not archived.')}</p></div>`).join('');
  const sources=Object.entries(t.acars_sources||{}).map(([p,x])=>`<div class="ft-source"><b>${esc(acarsNames[p]||p)}</b><small>${esc(x.state)} · ${esc(x.note||'')}${x.matched!=null?' · '+esc(x.matched)+' matches':''}${x.retry_seconds?' · retry '+esc(x.retry_seconds)+'s':''}</small></div>`).join('');
- return `<p class="muted">${esc(t.acars_status||'Waiting for flight data')}</p>${messages?`<div class="ft-messages">${messages}</div>`:''}${sources}${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}<p class="tiny muted">AvioADSB: live one-hour window. vdlIQ: registration + ICAO searches. Public archives are checked after the flight; ADSB.lol results show metadata only. Eligible history retained seven days. Missing archive files or decoder dependencies are reported above. <a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">Free daily archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer">Airframes archive</a> · <a href="https://github.com/adsblol/aircraft-data-links-2026/releases" target="_blank" rel="noopener noreferrer">ADSB.lol archive</a> · <a href="https://www.acarsd.org/" target="_blank" rel="noopener noreferrer">ACARSd</a>. Manual links are not automatic providers.</p>`;
+ return `<p class="muted ft-acars-status">${esc(t.acars_status||'Waiting for flight data')}</p>${messages?`<div class="ft-messages">${messages}</div>`:''}<div class="ft-acars-tools"><label><input type="checkbox" data-opt="acars_notify" ${t.acars_notify!==false?'checked':''}> ACARS notifications</label>${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}</div><details data-section="acars-diagnostics" class="ft-acars-diagnostics"><summary>ACARS sources</summary>${sources}<small><a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">vdlIQ archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer">Airframes archive</a> · <a href="https://github.com/adsblol/aircraft-data-links-2026/releases" target="_blank" rel="noopener noreferrer">ADSB.lol archive</a> · <a href="https://www.acarsd.org/" target="_blank" rel="noopener noreferrer">ACARSd</a></small></details>`;
+}
+function isFutureTrip(t,now=Date.now()/1000){
+ // When only a calendar date is known, leave tomorrow visible until its time is known.
+ if(!t.active)return false;
+ if(Number.isFinite(t.departure_epoch)&&t.departure_epoch>0)return t.departure_epoch>now+86400;
+ return Date.parse(t.date+'T00:00:00Z')/1000>now+86400;
+}
+function splitTrips(trips,now){
+ return {current:trips.filter(t=>!isFutureTrip(t,now)),future:trips.filter(t=>isFutureTrip(t,now))};
 }
 function tripMarkup(t){
  const v=k=>val(t,k);
@@ -58,12 +67,24 @@ function renderData(d){
  if(!host)return;
  const list=host.querySelector('.ft-list'),suggest=host.querySelector('.ft-suggestions');
  const details=new Map([...list.querySelectorAll('[data-trip]')].map(el=>[el.dataset.trip,[...el.querySelectorAll('details[open]')].map(x=>x.dataset.section)]));
- list.innerHTML=d.trips.length?d.trips.map(tripMarkup).join(''):'<div class="ft-empty"><h3>No tracked flights yet</h3><p>Add your next journey above. Monitoring runs on your server even when you close the website.</p></div>';
+ const scrolls=new Map([...list.querySelectorAll('[data-trip]')].map(el=>[el.dataset.trip,el.querySelector('.ft-messages')?.scrollTop||0]));
+ const futureOpen=list.querySelector('.ft-future')?.open||false;
+ const {current,future}=splitTrips(d.trips,d.checked_at||Date.now()/1000);
+ list.innerHTML=d.trips.length?current.map(tripMarkup).join('')+(future.length?`<details class="ft-future" ${futureOpen?'open':''}><summary>Future flights <span>${future.length}</span></summary><div class="ft-future-list">${future.map(tripMarkup).join('')}</div></details>`:''):'<div class="ft-empty"><h3>No tracked flights yet</h3><p>Add your next journey above. Monitoring runs on your server even when you close the website.</p></div>';
  for(const el of list.querySelectorAll('[data-trip]')){
   if(details.has(el.dataset.trip))for(const detail of el.querySelectorAll('details'))detail.open=details.get(el.dataset.trip).includes(detail.dataset.section);
   const id=el.dataset.trip;
+  const messages=el.querySelector('.ft-messages');
+  if(messages&&scrolls.has(id))messages.scrollTop=scrolls.get(id);
+  if(!linkOpened&&id===linkedTrip){
+   const group=el.closest('.ft-future');if(group)group.open=true;
+   const ac=el.querySelector('[data-section=acars]');if(ac)ac.open=true;
+   linkOpened=true;
+   const msg=[...el.querySelectorAll('[data-message]')].find(m=>m.dataset.message===linkedMessage);
+   requestAnimationFrame(()=>{(msg||ac||el).scrollIntoView({block:'start'});if(msg)msg.classList.add('ft-message-selected')});
+  }
   for(const b of el.querySelectorAll('[data-action]'))b.onclick=async()=>{if(b.dataset.action==='delete'&&!confirm('Remove this tracked flight? Your Flights log will not change.'))return;await action({action:b.dataset.action,id});};
-  for(const b of el.querySelectorAll('[data-opt]'))b.onchange=()=>action({action:'options',id,notify:el.querySelector('[data-opt=notify]').checked,acars:el.querySelector('[data-opt=acars]').checked});
+  for(const b of el.querySelectorAll('[data-opt]'))b.onchange=()=>action({action:'options',id,notify:el.querySelector('[data-opt=notify]').checked,acars:el.querySelector('[data-opt=acars]').checked,acars_notify:el.querySelector('[data-opt=acars_notify]')?.checked??true});
  }
  suggest.innerHTML=d.suggestions.length?`<span class="ft-eyebrow">SUGGESTED FROM YOUR FLIGHTS LOG</span>${d.suggestions.map((s,i)=>`<div class="ft-suggestion"><div><strong>${esc(s.flight)} <span>${esc(s.origin)} → ${esc(s.destination)}</span></strong><small>${esc(dateLabel(s.date))}</small></div><button class="btn small" data-suggestion="${i}">+ Track</button></div>`).join('')}`:'';
  suggest.hidden=!d.suggestions.length;
@@ -74,7 +95,7 @@ async function refresh(g=generation){if(updating)return;updating=true;try{const 
 async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Flight details recheck started. See Data sources for the result.':data.action==='refresh_acars'?'ACARS recheck started. See Live ACARS for provider results.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
 export function stopTrackerPage(){generation++;if(timer)clearInterval(timer);timer=null;host=null;}
 export async function renderTrackerPage(){
- stopTrackerPage();const g=generation;const page=document.querySelector('#page');
+ stopTrackerPage();const g=generation;const page=document.querySelector('#page');const q=new URLSearchParams(location.hash.split('?')[1]||'');linkedTrip=q.get('trip')||'';linkedMessage=q.get('message')||'';linkOpened=false;
  page.innerHTML=`<div class="ft-page"><header class="ft-heading"><div><span class="ft-eyebrow">YOUR NEXT JOURNEY</span><h1>Flight Tracker</h1><p>Live flight updates, gates, baggage and aircraft.</p></div><span class="ft-count">Loading</span></header>
  <div class="ft-suggestions" hidden></div>
  <details class="ft-add" open><summary><b>+ Track a flight</b><span>Flight number and travel date</span></summary>
@@ -88,11 +109,11 @@ export async function renderTrackerPage(){
 export async function mountTrackerSettings(root){
  if(!root)return;
  try{const d=await api('/settings');if(!root.isConnected)return;
- root.innerHTML=`<details class="foldout"><summary>Flight Tracker providers</summary><p class="tiny muted">Free allowances only. Keys remain on the server. Connection results appear in each tracked flight's Data sources after a lookup. Existing map.flights credentials and keyless weather are reused.</p>${Object.entries(d).map(([p,s])=>`<details class="ft-provider" data-provider="${p}"><summary><b>${esc(s.name)}</b> <small>${s.key_set?'Key saved':'No key saved'} · ${s.used}/${s.limit} requests (rolling 31 days)</small></summary><form><label>API key<input type="password" name="key" autocomplete="off" placeholder="${s.key_set?'Saved — enter replacement':'Enter key'}"></label>${p==='aerodatabox'?'<label><input name="credit_only" type="checkbox"> I use earned feeder credits only, without paid billing.</label>':''}<div><button type="submit" class="btn small">Save key</button> <button type="button" data-clear class="btn small">Remove key</button></div><p role="status" class="tiny muted"></p></form></details>`).join('')}</details>`;
+ root.innerHTML=`<details class="foldout"><summary>Flight Tracker providers</summary><p class="tiny muted">Free allowances only. Keys remain on the server. Connection results appear in each tracked flight's Data sources after a lookup. Existing map.flights credentials and keyless weather are reused.</p>${Object.entries(d).filter(([p])=>p!=='groq').map(([p,s])=>`<details class="ft-provider" data-provider="${p}"><summary><b>${esc(s.name)}</b> <small>${s.key_set?'Key saved':'No key saved'} · ${s.used}/${s.limit} requests (rolling 31 days)</small></summary><form><label>API key<input type="password" name="key" autocomplete="off" placeholder="${s.key_set?'Saved — enter replacement':'Enter key'}"></label>${p==='aerodatabox'?'<label><input name="credit_only" type="checkbox"> I use earned feeder credits only, without paid billing.</label>':''}<div><button type="submit" class="btn small">Save key</button> <button type="button" data-clear class="btn small">Remove key</button></div><p role="status" class="tiny muted"></p></form></details>`).join('')}${d.groq?`<details class="ft-provider" data-provider="groq"><summary><b>Groq · ACARS AI</b> <small>${d.groq.key_set?'Key saved':'No key saved'} · ${esc(d.groq.status)}</small></summary><form><label>API key<input type="password" name="key" autocomplete="new-password" placeholder="${d.groq.key_set?'Saved — enter replacement':'Enter key'}"></label><label>Flight notification link<input name="click_base" type="url" value="${esc(d.groq.click_base||location.origin+'/analytics')}" required></label><small class="muted">${d.groq.used}/${d.groq.limit} requests · ${d.groq.tokens}/${d.groq.token_limit} reserved tokens (24h). Public text only; other reports use local summaries.</small><div><button type="submit" class="btn small">Save key</button> <button type="button" data-test class="btn small">Test connection</button> <button type="button" data-clear class="btn small">Remove key</button></div><p role="status" class="tiny muted"></p></form></details>`:''}</details>`;
  for(const el of root.querySelectorAll('[data-provider]')){
   const form=el.querySelector('form'),p=el.dataset.provider,notice=form.querySelector('[role=status]');
-  async function save(clear){try{await api('/key',{provider:p,clear,key:form.elements.key.value,credit_only:form.elements.credit_only?.checked===true});form.elements.key.value='';notice.textContent=clear?'Key removed':'Key saved; the next eligible tracked-flight lookup will test it.';el.querySelector('summary small').textContent=clear?'No key saved':'Key saved'}catch(e){notice.textContent=e.message}}
-  form.onsubmit=e=>{e.preventDefault();save(false)};form.querySelector('[data-clear]').onclick=()=>{if(confirm('Remove this API key?'))save(true)};
+  async function save(clear){try{await api('/key',{provider:p,clear,key:form.elements.key.value,credit_only:form.elements.credit_only?.checked===true,...(p==='groq'?{click_base:form.elements.click_base.value,link_only:!clear&&!form.elements.key.value&&d.groq.key_set}: {})});form.elements.key.value='';notice.textContent=clear?'Key removed':'Key saved; the next eligible tracked-flight lookup will test it.';el.querySelector('summary small').textContent=clear?'No key saved':'Key saved'}catch(e){notice.textContent=e.message}}
+  form.onsubmit=e=>{e.preventDefault();save(false)};form.querySelector('[data-clear]').onclick=()=>{if(confirm('Remove this API key?'))save(true)};if(p==='groq')form.querySelector('[data-test]').onclick=async()=>{try{notice.textContent='Testing…';const r=await api('/action',{action:'test_ai'});notice.textContent=r.message;el.querySelector('summary small').textContent=r.ok?'Key verified':'Test failed'}catch(e){notice.textContent=e.message}};
  }
  }catch(e){root.textContent=e.message}
 }
