@@ -174,3 +174,17 @@ class TrackerTests(unittest.TestCase):
         with patch.object(t.acars,'search_trip',return_value={'id':'session'}) as search,patch.object(t,'_sessions',{}):
             t._start_acars('trip',self.s,fields,(100,200))
             search.assert_called_once_with('trip','BA123','G-EZDL','EZY883',100,200)
+
+    def test_acars_history_retains_only_eligible_public_text(self):
+        now=int(datetime.now(timezone.utc).timestamp())
+        msgs=[{'timestamp':now-20,'reg':'G-EZDL','flight':'U20883','label':'WX','protocol':'VDL2','text':'TEST WX','public_category':'weather','sources':['vdliq']},
+              {'timestamp':now-10,'reg':'G-EZDL','flight':'U20883','label':'XX','text':'PRIVATE TEST','sources':['vdliq']},
+              {'timestamp':now-5,'reg':'G-EZDL','flight':'U20883','label':'XX','text':'AVIO TEST','sources':['avio']}]
+        with patch.object(t,'_sessions',{'x':('G-EZDL','session')}),patch.object(t.acars,'peek_trip',return_value={'messages':msgs}):
+            with t.db() as c:
+                t._capture_acars(c,'x');t._capture_acars(c,'x')
+                saved=t._saved_acars(c,'x',[])
+                self.assertEqual(len(saved),2)
+                self.assertEqual(saved[0]['text'],'')
+                self.assertEqual(saved[1]['text'],'TEST WX')
+                self.assertEqual(len(t._saved_acars(c,'x',msgs)),3)

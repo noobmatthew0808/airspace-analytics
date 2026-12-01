@@ -189,3 +189,36 @@ class AcarsTests(unittest.TestCase):
             acars._work('vdliq',session,'key')
             self.assertTrue(session['providers']['vdliq']['alternate_history'])
             self.assertFalse(session['providers']['vdliq'].get('finished',False))
+
+    def test_registration_lookup_checks_returned_registration(self):
+        a={'response':{'aircraft':{'registration':'G-EZDL','mode_s':'405B65'}}}
+        self.assertEqual(acars._registration_hex('G-EZDL',self.opener(a)),'405b65')
+        self.assertTrue(self.calls[-1].full_url.endswith('/aircraft/G-EZDL'))
+        a['response']['aircraft']['registration']='G-OTHER'
+        self.assertEqual(acars._registration_hex('G-EZDL',self.opener(a)),'')
+    def test_dual_archive_queries_both_even_when_tail_has_matches(self):
+        a=acars.search_trip('trip','U2883','G-EZDL','EZY883',self.now-3*86400,self.now-3*86400+7200,self.now,hexcode='405b65')
+        session=acars._sessions[a['id']]
+        msg=acars._normal('vdliq',dict(self.msg(),tail='G-EZDL',icaoHex='405b65',timestamp=session['since']+60))
+        with patch.object(acars,'fetch',return_value=([msg],'')) as fetch,patch.object(acars,'_save_test'):
+            acars._work('vdliq',session,'key')
+            self.assertEqual(fetch.call_args.args[6]['lookup_by'],'tail')
+            self.assertFalse(session['providers']['vdliq'].get('finished',False))
+            acars._work('vdliq',session,'key')
+            self.assertEqual(fetch.call_args.args[6]['lookup_by'],'hex')
+            self.assertTrue(session['providers']['vdliq']['finished'])
+        self.assertEqual(len(session['messages']),1)
+    def test_new_hex_reopens_finished_tail_lookup(self):
+        a=acars.search_trip('trip','U2883','G-EZDL','EZY883',self.now-3*86400,self.now-3*86400+7200,self.now)
+        session=acars._sessions[a['id']]
+        session['providers']['vdliq'].update(finished=True,last=self.now)
+        acars._apply_trip_hex(session,'405b65')
+        self.assertFalse(session['providers']['vdliq'].get('finished',False))
+        self.assertTrue(session['providers']['vdliq']['alternate_history'])
+    def test_hex_only_rows_match_and_conflicting_registration_rejected(self):
+        identity={'reg':'G-EZDL','hex':'405b65','trip_flight':'U20883','lookup_by':'hex'}
+        row=dict(self.msg(),tail='',icaoHex='405b65')
+        other=dict(row,tail='G-OTHER')
+        result,_=acars.fetch('vdliq','G-EZDL','reg',self.now-3600,self.now,'key',identity,opener=self.opener({'messages':[row,other]}))
+        self.assertEqual(len(result),1)
+        self.assertTrue(urlsplit(self.calls[-1].full_url).path.endswith('/hex/405b65'))
