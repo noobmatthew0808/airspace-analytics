@@ -524,7 +524,7 @@ def _ai_usage(c,now,window):
 
 def _queue_acars(c,id,m,trip,now):
     fp=tracker_ai.key_for(m)
-    # Retain no raw text except the explicitly public subset already eligible for archiving.
+    # Raw retention is bounded by source; only eligible public text goes to AI.
     sources=set(m.get('sources',[]))
     expires=float(m.get('timestamp',now))+(3600 if sources=={'avio'} else 7*86400)
     if expires<=now:return
@@ -542,10 +542,19 @@ def _queue_acars(c,id,m,trip,now):
     metadata={k:m.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','sources','id','sequence')}
     # Retain only content already authorized for public archiving. A weather
     # extract is not the full raw message; identify it explicitly.
-    retained=public if public and sources.intersection({'vdliq','vdliq_open'}) and m.get('public_category') in tracker_ai.PUBLIC else ''
-    metadata.update(summary_key=fp,text=retained,archived=True,raw_available=bool(m.get('text')))
+    retained=str(m.get('text') or '') if sources.intersection({'vdliq','vdliq_open'}) and m.get('public_category') in tracker_ai.PUBLIC else ''
+    raw_until=0
+    # Airframes permits personal noncommercial use. Keep a bounded private
+    # local copy of returned flight messages for 24 hours, not a bulk archive.
+    # No unclassified raw text is sent to Groq or ntfy.
+    if not retained and 'airframes' in sources and m.get('match')!='text match' and m.get('text') and now<m['timestamp']+86400:
+        retained=str(m['text'])[:4000];raw_until=m['timestamp']+86400
+    metadata.update(summary_key=fp,text=retained,archived=True,raw_available=bool(m.get('text')),raw_until=raw_until)
     c.execute('INSERT OR IGNORE INTO acars_summaries VALUES(?,?,?,?,?,?,?,?,?)',
               (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'none',json.dumps(metadata)))
+    # A later provider merge can supply an allowed raw copy; never reset delivery.
+    if retained:
+        c.execute("UPDATE acars_summaries SET metadata=? WHERE trip=? AND fingerprint=? AND coalesce(json_extract(metadata,'$.text'),'')=''",(json.dumps(metadata),id,fp))
 
 def _capture_acars(c,id):
     session=_sessions.get(id)
@@ -577,7 +586,9 @@ def _saved_acars(c,id,live):
         fp=m.get('summary_key') or tracker_ai.key_for(m)
         if fp not in found:found[fp]=m
     for row in c.execute('SELECT fingerprint,metadata FROM acars_summaries WHERE trip=? AND expires>? ORDER BY observed DESC LIMIT 500',(id,time.time())):
-        if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['metadata'])
+        m=json.loads(row['metadata'])
+        if m.get('raw_until') and m['raw_until']<=time.time():m['text']=''
+        if row['fingerprint'] not in found or (m.get('text') and not found[row['fingerprint']].get('text')):found[row['fingerprint']]=m
     # Archive metadata is supplementary, not a second copy of a visible raw
     # message. Suppress only matching metadata records with compatible identity.
     raw=[m for m in found.values() if m.get('text')]
@@ -737,6 +748,7 @@ def tick():
         c.execute('DELETE FROM attempts WHERE at<?',(now-32*86400,))
         c.execute('DELETE FROM acars_history WHERE observed<?',(now-7*86400,))
         c.execute('DELETE FROM acars_summaries WHERE expires<=?',(now,))
+        c.execute("UPDATE acars_summaries SET metadata=json_set(metadata,'$.text','','$.raw_until',0) WHERE json_extract(metadata,'$.raw_until')>0 AND json_extract(metadata,'$.raw_until')<=?",(now,))
         c.execute('DELETE FROM ai_attempts WHERE at<?',(now-86400,))
         for id,session in list(_sessions.items()):
             _capture_acars(c,id)
