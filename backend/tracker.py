@@ -13,7 +13,7 @@ PATH=Path(__file__).resolve().parents[1]/'.airspace-state'/'tracker.sqlite3'
 PROVIDERS={'flightbyte':('FlightByte',110,600),'aviationstack':('Aviationstack',90,900),
            'airlabs':('AirLabs',900,300),'aerodatabox':('AeroDataBox',60,600),
            'mapflights':('map.flights',200,180),'weather':('Aviation Weather Center',200,900)}
-PRIORITY={'mapflights':4,'flightbyte':3,'aerodatabox':3,'aviationstack':2,'airlabs':1,'weather':1}
+PRIORITY={'mapflights':4,'flightbyte':3,'aerodatabox':3,'aviationstack':2,'airlabs':1,'weather':1,'tracker_live':2}
 LABELS={'dep_gate':'Departure gate','arr_gate':'Arrival gate','dep_terminal':'Departure terminal',
         'arr_terminal':'Arrival terminal','belt':'Baggage carousel','status':'Flight status',
         'registration':'Aircraft registration','checkin':'Check-in desks','dep_est':'Estimated departure',
@@ -234,7 +234,9 @@ def parse_flightbyte(payload,s):
             instant=_time(_dict(t.get(field)).get('utc'))
             if instant and datetime.fromisoformat(instant).tzinfo:
                 out[pre+'_window_'+suffix]=instant
-    _put(out,belt=arr.get('baggage'),status=_dict(d.get('status')).get('label'),registration=_dict(d.get('equipment')).get('tailNumber'),aircraft_type=_dict(d.get('equipment')).get('name'))
+    state=_dict(d.get('status'))
+    phase=state.get('phase')
+    _put(out,belt=arr.get('baggage'),status=phase if phase in ('scheduled','boarding','departed','en_route','landed','arrived','cancelled','diverted') else state.get('label'),registration=_dict(d.get('equipment')).get('tailNumber'),aircraft_type=_dict(d.get('equipment')).get('name'))
     return out
 def parse_aviationstack(payload,s):
     rows=_dict(payload).get('data')
@@ -270,12 +272,13 @@ def parse_airlabs_flight(payload,s):
             hx=str(rows.get('hex') or '').lower()
             if re.fullmatch(r'[a-f0-9]{6}',hx):out['aircraft_hex']=hx
             for pre in ('dep','arr'):
-                stamp=rows.get(pre+'_time_ts')
-                if isinstance(stamp,(int,float)) and not isinstance(stamp,bool):
-                    try:out[pre+'_window_scheduled']=datetime.fromtimestamp(stamp,timezone.utc).isoformat()
-                    except (ValueError,OSError,OverflowError):pass
+                for key,suffix in (('time_ts','scheduled'),('estimated_ts','estimated'),('actual_ts','actual')):
+                    stamp=rows.get(pre+'_'+key)
+                    if isinstance(stamp,(int,float)) and not isinstance(stamp,bool):
+                        try:out[pre+'_window_'+suffix]=datetime.fromtimestamp(stamp,timezone.utc).isoformat()
+                        except (ValueError,OSError,OverflowError):pass
     return {k:v for k,v in out.items() if k in AIRPORT_FIELDS or k in
-            ('registration','aircraft_type','aircraft_hex','callsign','dep_scheduled','arr_scheduled','arrival_date','dep_window_scheduled','arr_window_scheduled')}
+            ('registration','aircraft_type','aircraft_hex','callsign','status','dep_scheduled','arr_scheduled','dep_est','arr_est','dep_actual','arr_actual','arrival_date','dep_window_scheduled','arr_window_scheduled','dep_window_estimated','arr_window_estimated','dep_window_actual','arr_window_actual')}
 
 def parse_aerodatabox(payload,s):
     if not isinstance(payload,list):return {}
@@ -374,7 +377,8 @@ def _airport_window(fields,now):
     if landed is not None:
         return 'arrival' if -1800<=now-landed<=5400 else 'finished' if now-landed>5400 else 'normal'
     if arr is not None and arr-3600<=now<=arr+5400:return 'arrival'
-    if dep is not None and dep-3*3600<=now<=dep+900:return 'departure'
+    if dep is not None and dep-3*3600<=now<=dep+1800:return 'departure'
+    if dep is not None and arr is not None and dep<now<arr:return 'inflight'
     return 'normal'
 
 def _poll_delay(p,s,now,fields,scope=None):
@@ -382,12 +386,15 @@ def _poll_delay(p,s,now,fields,scope=None):
     window=_airport_window(fields,now)
     if p=='flightbyte':
         if window=='arrival':return 600
-        if window=='departure':return 900
+        if window=='departure':
+            dep=_instant(fields,('dep_window_estimated','dep_window_scheduled','dep_est','dep_scheduled'))
+            return 300 if dep is not None and dep-2700<=now<=dep+1800 else 900
+        if window=='inflight':return 900
         if window=='finished':return 6*3600
         return 1800 if delta==0 else 6*3600 if -1<=delta<=1 else 12*3600
     if p=='airlabs':
         if scope=='flight':
-            return 300 if window in ('departure','arrival') else 1800
+            return 300 if window in ('departure','arrival','inflight') else 1800
         return 900 if -1<=delta<=0 else 3600
     interval=PROVIDERS[p][2]
     delay=interval if delta==0 else max(interval,3600 if -1<=delta<=1 else 6*3600)
@@ -484,6 +491,7 @@ def _work(id,s,p,key,fields,scope=None,historical=False):
         if result and p!='weather':
             reported=[label for k,label in (('dep_gate','dep gate'),('arr_gate','arr gate'),('belt','belt'),('checkin','check-in')) if k in result]
             note+=' · '+(', '.join(reported) if reported else 'No gate/belt/desk reported')
+            if 'dep_gate' not in result and not (p=='mapflights' and scope=='arr'):note+=' · departure gate not supplied'
     except (ValueError,OSError,TypeError,KeyError) as e:
         result={};note=(str(e).replace(key,'[redacted]') if key else str(e))[:100]
     finally:
@@ -715,7 +723,7 @@ def _acars_instant(fields,keys,airport):
     # UTC fields are preferred. Only use known airport zones for legacy naive values.
     found=_instant(fields,keys)
     if found is not None:return found
-    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava','TFS':'Atlantic/Canary','TFN':'Atlantic/Canary'}
+    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava','TFS':'Atlantic/Canary','TFN':'Atlantic/Canary','BER':'Europe/Berlin'}
     if airport not in zones:return None
     for k in keys:
         try:
@@ -730,8 +738,27 @@ def _acars_window(s,fields):
     if dep is None or arr is None or not 0<arr-dep<=34*3600:return None
     return (dep-3600,arr+1800)
 
+def _matched_live(s,fields,now):
+    # Registration alone is not enough: it may still be on the inbound leg.
+    # Require fresh airborne data and an exact callsign OR a corroborated route.
+    reg=_field(fields,'registration');call=_field(fields,'callsign')
+    window=_acars_window(s,fields)
+    if not window or not window[0]<=now<=window[1] or not reg or not re.fullmatch(r'[A-Z0-9-]{2,16}',reg) or not flights_cache._started:return {}
+    if _status(_field(fields,'status'))[1]>=5:return {}
+    live=flights_cache.read(reg)['aircraft'].get(reg,{})
+    stamp=live.get('last_observed_at')
+    observed=_norm(live.get('callsign'))
+    if not isinstance(stamp,(int,float)) or not 0<=now-stamp<=120 or stamp<window[0] or not observed or not re.fullmatch(r'[A-Z0-9]{2,8}',observed) or not str(live.get('status','')).startswith('Flying'):return {}
+    route=re.sub(r'[^A-Z0-9]','',str(live.get('route','')).upper())
+    expected=s['origin']+s['destination']
+    if route and route!=expected:return {}
+    if observed!=_norm(call) and not (route==expected and live.get('route_confidence') in ('reported','plausible','cached')):return {}
+    return dict(live,callsign=observed,status='Airborne')
+
 def _start_acars(id,s,fields,window):
     reg=_field(fields,'registration');call=_field(fields,'callsign')
+    live=_matched_live(s,fields,time.time())
+    if live:call=live['callsign']
     # Do not reuse an ICAO from a stale assignment: both fields must have
     # come from the same provider response.
     h=fields.get('aircraft_hex',{});r=fields.get('registration',{})
@@ -760,12 +787,20 @@ def tick():
             fields=json.loads(row['fields']);trim={k:v for k,v in fields.items() if now-v.get('at',0)<7*86400}
             _repair_status(trim)
             if trim!=fields:c.execute('UPDATE trips SET fields=? WHERE id=?',(json.dumps(trim),row['id']))
+        tracked=[]
         for row in rows:
             id=row['id'];s=json.loads(row['spec']);fields=json.loads(row['fields'])
             if _due_date(s,now)<-2:
                 c.execute('UPDATE trips SET active=0 WHERE id=?',(id,));continue
             _repair_status(fields)
             window=_acars_window(s,fields)
+            reg=_field(fields,'registration')
+            if reg and window and window[0]<=now<=window[1] and _status(_field(fields,'status'))[1]<5:
+                tracked.append(reg)
+                live=_matched_live(s,fields,now)
+                if live and _status(_field(fields,'status'))[1]<4:
+                    _merge(fields,{'status':'Departed'},'tracker_live',int(live['last_observed_at']))
+                    c.execute('UPDATE trips SET fields=? WHERE id=?',(json.dumps(fields),id))
             if _status(_field(fields,'status'))[1] in (5,6) and window and now>window[1]+3600:continue
             for p,key in {**keys,'mapflights':mapkey,'weather':''}.items():
                 if p not in PROVIDERS or p in _busy or not _eligible(s,p,now) or (p!='weather' and not key):continue
@@ -796,6 +831,7 @@ def tick():
                     if not _claim(c,id,p,s,now,fields):continue
                 _busy.add(p)
                 threading.Thread(target=_work,args=(id,s,p,key,fields,scope),daemon=True,name='tracker-'+p).start()
+    flights_cache.set_tracker_registrations(tracked)
     # Flight-specific sessions remain active through overnight arrival.
     for row in rows:
         id=row['id'];s=json.loads(row['spec']);fields=json.loads(row['fields'])
@@ -845,11 +881,8 @@ def snapshot():
                   'events':[dict(x) for x in c.execute('SELECT field,value,source,at,delivery FROM timeline WHERE trip=? ORDER BY id DESC LIMIT 25',(id,))]}
             item['departure_epoch']=_acars_instant(fields,('dep_window_scheduled','dep_scheduled','dep_window_estimated','dep_est'),s['origin'])
             item['acars_notify']=s.get('acars_notify',True)
-            reg=_field(fields,'registration');call=_field(fields,'callsign')
-            if reg and call and re.fullmatch(r'[A-Z0-9-]{2,16}',reg) and -1<=_due_date(s,now)<=0 and flights_cache._started:
-                live=flights_cache.read(reg)['aircraft'].get(reg,{})
-                if _norm(live.get('callsign'))==_norm(call) and 0<=now-(live.get('last_observed_at') or 0)<=120:
-                    item['live']={k:live.get(k) for k in ('status','source','hex','last_observed_at')}
+            live=_matched_live(s,fields,now) if row['active'] else {}
+            if live:item['live']={k:live.get(k) for k in ('status','source','hex','last_observed_at','callsign')}
             session=_sessions.get(id)
             if s['acars']:
                 window=_acars_window(s,fields)
