@@ -272,7 +272,7 @@ def parse_airlabs_flight(payload,s):
             hx=str(rows.get('hex') or '').lower()
             if re.fullmatch(r'[a-f0-9]{6}',hx):out['aircraft_hex']=hx
             for pre in ('dep','arr'):
-                for key,suffix in (('time_ts','scheduled'),('estimated_ts','estimated'),('actual_ts','actual')):
+                for key,suffix in (('time_ts','scheduled'),):
                     stamp=rows.get(pre+'_'+key)
                     if isinstance(stamp,(int,float)) and not isinstance(stamp,bool):
                         try:out[pre+'_window_'+suffix]=datetime.fromtimestamp(stamp,timezone.utc).isoformat()
@@ -370,10 +370,12 @@ def _instant(fields,keys):
         except (ValueError,TypeError,OverflowError):pass
     return None
 
-def _airport_window(fields,now):
-    dep=_instant(fields,('dep_window_estimated','dep_window_scheduled','dep_est','dep_scheduled'))
-    arr=_instant(fields,('arr_window_estimated','arr_window_scheduled','arr_est','arr_scheduled'))
-    landed=_instant(fields,('arr_window_actual','arr_window_runway_actual','arr_gate_actual','arr_runway_actual'))
+def _airport_window(fields,now,s=None):
+    def instant(keys,side):
+        return _acars_instant(fields,keys,s[side]) if s else _instant(fields,keys)
+    dep=instant(('dep_window_estimated','dep_est','dep_window_scheduled','dep_scheduled'),'origin')
+    arr=instant(('arr_window_estimated','arr_est','arr_window_scheduled','arr_scheduled'),'destination')
+    landed=instant(('arr_window_actual','arr_window_runway_actual','arr_gate_actual','arr_runway_actual'),'destination')
     if landed is not None:
         return 'arrival' if -1800<=now-landed<=5400 else 'finished' if now-landed>5400 else 'normal'
     if arr is not None and arr-3600<=now<=arr+5400:return 'arrival'
@@ -383,11 +385,11 @@ def _airport_window(fields,now):
 
 def _poll_delay(p,s,now,fields,scope=None):
     delta=_due_date(s,now)
-    window=_airport_window(fields,now)
+    window=_airport_window(fields,now,s)
     if p=='flightbyte':
         if window=='arrival':return 600
         if window=='departure':
-            dep=_instant(fields,('dep_window_estimated','dep_window_scheduled','dep_est','dep_scheduled'))
+            dep=_acars_instant(fields,('dep_window_estimated','dep_est','dep_window_scheduled','dep_scheduled'),s['origin'])
             return 300 if dep is not None and dep-2700<=now<=dep+1800 else 900
         if window=='inflight':return 900
         if window=='finished':return 6*3600
@@ -721,15 +723,13 @@ def _stop_acars(id):
 
 def _acars_instant(fields,keys,airport):
     # UTC fields are preferred. Only use known airport zones for legacy naive values.
-    found=_instant(fields,keys)
-    if found is not None:return found
     zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava','TFS':'Atlantic/Canary','TFN':'Atlantic/Canary','BER':'Europe/Berlin'}
-    if airport not in zones:return None
     for k in keys:
         try:
             dt=datetime.fromisoformat(_field(fields,k))
-            return dt.replace(tzinfo=ZoneInfo(zones[airport])).timestamp()
-        except (ValueError,TypeError,KeyError):pass
+            if dt.tzinfo:return dt.timestamp()
+            if airport in zones:return dt.replace(tzinfo=ZoneInfo(zones[airport])).timestamp()
+        except (ValueError,TypeError,KeyError,OverflowError):pass
     return None
 
 def _acars_window(s,fields):
@@ -821,7 +821,7 @@ def tick():
                     # Prefer a due single-flight lookup during the operational window,
                     # then use the independent schedules slot on the next worker cycle.
                     delta=_due_date(s,now)
-                    window=_airport_window(fields,now)
+                    window=_airport_window(fields,now,s)
                     live_due=(-1<=delta<=0 or window in ('departure','arrival')) and not c.execute(
                         'SELECT 1 FROM state WHERE trip=? AND provider=? AND next>?',(id,'airlabs-flight',now)).fetchone()
                     if live_due:scope='flight'
