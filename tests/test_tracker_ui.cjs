@@ -87,3 +87,11 @@ assert.equal(providerStatus('Live only','Limited').label,'Limited coverage');
 assert.equal(providerStatus('HTTP 429').label,'Request limit reached');
 assert.doesNotMatch(tripMarkup({...dated,fields:{},sources:[{provider:'<img onerror=alert(1)>',note:'<img onerror=alert(1)>'}]}),/<img onerror/);
 console.log('Compact tracker and centralized provider status checks passed');
+
+const airborne=tripMarkup({...dated,active:true,fields:{registration:f('G-UJEB'),callsign:f('EZY8625'),status:f('Scheduled'),dep_scheduled:f('2026-12-02T18:00:00'),dep_est:f('2026-12-02T18:00:00')},live:{status:'Airborne',callsign:'EZY98TR',source:'Your antenna'}});
+assert.match(airborne,/class="ft-status">Airborne/);
+assert.match(airborne,/EZY98TR/);
+assert.doesNotMatch(airborne,/EZY8625/);
+assert.match(airborne,/Actual time not reported yet/);
+assert.doesNotMatch(airborne.split('data-section="sources"')[0],/Your antenna/);
+console.log('Live status and unknown actual time checks passed');
