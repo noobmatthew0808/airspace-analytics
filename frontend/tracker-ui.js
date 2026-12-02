@@ -12,9 +12,9 @@ async function api(path,body){
 }
 let generation=0,timer=null,host=null,updating=false,linkedTrip='',linkedMessage='',linkOpened=false;
 const val=(t,k)=>t.fields?.[k]?.value||'';
-const source=(t,k)=>t.fields?.[k]?`<small title="Last received ${esc(time(t.fields[k].at))} UK">${esc(name(t.fields[k].source))} · ${esc(time(t.fields[k].at))}</small>`:'<small>Not reported</small>';
+const received=t=>Number.isFinite(t)&&t>0?time(t)+' UK':'';
 const status=t=>!t.active&& !['Arrived','Landed','Cancelled','Diverted'].includes(val(t,'status'))?'Paused':val(t,'status')||'Awaiting flight data';
-const field=(t,k,label)=>`<div class="ft-fact"><span>${label}</span><strong>${esc(val(t,k)||'—')}</strong>${source(t,k)}</div>`;
+const field=(t,k,label)=>`<div class="ft-fact"><span>${label}</span><strong>${esc(val(t,k)||'—')}</strong></div>`;
 const airportBoards={LTN:{dep:'https://www.london-luton.co.uk/departures',arr:'https://www.london-luton.co.uk/arrivals'},LGW:{dep:'https://www.gatwickairport.com/flights?destination=D',arr:'https://www.gatwickairport.com/flights?destination=A'},TAT:{dep:'https://www.popradtatry.aero/?lang=en',arr:'https://www.popradtatry.aero/?lang=en'}};
 function boardLinks(t){
  const links=[['dep',t.origin],['arr',t.destination]].map(([dir,airport])=>{
@@ -29,12 +29,46 @@ function acarsMarkup(t){
  const age=(Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000;
  const all=t.messages||[],visible=all.filter(m=>m.text||m.notification==='sent'||m.notification==='failed'||m.notification==='pending');
  const archived=all.filter(m=>!visible.includes(m));
- const messageCard=m=>`<div data-message="${esc(m.summary_key||'')}"><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')} · ${esc((m.sources||[]).map(p=>acarsNames[p]||p).join(', '))}</small><strong class="ft-acars-summary">${esc(m.summary||'Datalink message received')}</strong><small class="ft-acars-kind">${esc(m.summary_kind==='AI'?'AI summary':'Local summary')}${m.notification==='sent'?' · Sent to ntfy':m.notification==='failed'?' · Push failed':m.notification==='pending'?' · Queued':m.notification==='expired'?' · Too old to notify':''}</small>${m.text?`<p class="ft-acars-raw">${esc(m.text)}</p>`:'<small>Raw text no longer available</small>'}</div>`;
+ const messageCard=m=>`<div data-message="${esc(m.summary_key||'')}"><small>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')}</small><strong class="ft-acars-summary">${esc(m.summary||'Datalink message received')}</strong><small class="ft-acars-kind">${esc(m.summary_kind==='AI'?'AI summary':'Local summary')}${m.notification==='sent'?' · Sent to ntfy':m.notification==='failed'?' · Push failed':m.notification==='pending'?' · Queued':m.notification==='expired'?' · Too old to notify':''}</small>${m.text?`<p class="ft-acars-raw">${esc(m.text)}</p>`:'<small>Raw text no longer available</small>'}</div>`;
  const messages=visible.map(messageCard).join('');
  const counts=t.acars_delivery||{};
  const delivery=`<small class="ft-acars-counts">${counts.sent||0} sent · ${counts.pending||0} queued · ${(counts.failed||0)+(counts.unknown||0)+(counts['ntfy not configured']||0)} failed/unconfirmed · ${counts.expired||0} expired</small>`;
- const sources=Object.entries(t.acars_sources||{}).map(([p,x])=>`<div class="ft-source"><b>${esc(acarsNames[p]||p)}</b><small>${esc(x.state)} · ${esc(x.note||'')}${x.matched!=null?' · '+esc(x.matched)+' matches':''}${x.retry_seconds?' · retry '+esc(x.retry_seconds)+'s':''}</small></div>`).join('');
- return `<p class="muted ft-acars-status">${esc(t.acars_status||'Waiting for flight data')}</p>${delivery}${messages?`<div class="ft-messages">${messages}</div>`:''}<div class="ft-acars-tools"><label><input type="checkbox" data-opt="acars_notify" ${t.acars_notify!==false?'checked':''}> ACARS notifications</label>${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}</div><details data-section="acars-diagnostics" class="ft-acars-diagnostics"><summary>ACARS sources · AI ${esc(t.acars_ai_key_set?t.acars_ai_status||'Not tested':'not configured')}</summary>${sources}${archived.length?`<details data-section="acars-archive"><summary>Archive-only records (${archived.length})</summary><div class="ft-messages">${archived.map(messageCard).join('')}</div></details>`:''}<small><a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">vdlIQ archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer" >Airframes archive</a> · <a href="https://airframes.io" target="_blank" rel="noopener noreferrer">Airframes.io and its community of feeders</a> · <a href="https://github.com/adsblol/aircraft-data-links-2026/releases" target="_blank" rel="noopener noreferrer">ADSB.lol archive</a> · <a href="https://www.acarsd.org/" target="_blank" rel="noopener noreferrer">ACARSd</a></small></details>`;
+ return `<p class="muted ft-acars-status">${esc(t.acars_status||'Waiting for flight data')}</p>${delivery}${messages?`<div class="ft-messages">${messages}</div>`:''}<div class="ft-acars-tools"><label><input type="checkbox" data-opt="acars_notify" ${t.acars_notify!==false?'checked':''}> ACARS notifications</label>${age>=0&&age<=7?'<button class="btn small" data-action="refresh_acars">Recheck ACARS</button>':''}</div>${archived.length?`<details data-section="acars-archive" class="ft-acars-diagnostics"><summary>Archive-only records (${archived.length})</summary><div class="ft-messages">${archived.map(messageCard).join('')}</div></details>`:''}`;
+}
+function providerStatus(note='',state='',matched){
+ const raw=String(note||''),status=String(state||'');
+ const http=raw.match(/HTTP\s+(\d{3})/i)?.[1];
+ const errors={'401':'API key rejected','402':'Payment or credits required','403':'Access denied','404':'Endpoint or record not found','429':'Request limit reached'};
+ if(http)return {label:errors[http]||'Provider error',detail:raw,tone:http==='429'?'wait':'issue'};
+ if(status==='Key required')return {label:'API key required',detail:raw||'Configure in Settings → APIs',tone:'wait'};
+ if(status==='Cooling down')return {label:'Waiting for allowance',detail:raw,tone:'wait'};
+ if(status==='Checking'||raw==='Checking')return {label:'Checking',detail:raw==='Checking'?'':raw,tone:'wait'};
+ if(status==='Limited')return {label:'Limited coverage',detail:raw,tone:'wait'};
+ if(status==='Unavailable'||raw==='Provider unavailable'||/failed|unavailable/i.test(raw))return {label:'Unavailable',detail:raw,tone:'issue'};
+ if(/^Matched flight/i.test(raw)){
+  const count=raw.match(/(\d+) fields/)?.[1];
+  return {label:'Flight found',detail:[count?count+' fields received':'',raw.split(' · ').slice(2).join(' · ')].filter(Boolean).join(' · '),tone:'ok'};
+ }
+ if(/No matching (?:data|messages)/i.test(raw))return {label:'No matching data',detail:raw==='No matching data'?'':raw,tone:'neutral'};
+ if(status==='Connected')return {label:matched===0?'No messages found':'Connected',detail:raw,tone:matched===0?'neutral':'ok'};
+ if(status==='Waiting'||!raw)return {label:'Waiting',detail:raw,tone:'neutral'};
+ return {label:'See details',detail:raw,tone:'neutral'};
+}
+function providerRow(provider,info){
+ return `<div class="ft-source-row"><div class="ft-source-top"><b>${esc(provider)}</b><span class="ft-source-state" data-tone="${esc(info.tone)}">${esc(info.label)}</span></div>${info.detail?`<small>${esc(info.detail)}</small>`:''}</div>`;
+}
+function dataSourcesMarkup(t){
+ const flights=(t.sources||[]).map(s=>providerRow(s.provider==='airlabs'?'AirLabs · schedules':name(s.provider),providerStatus(s.note)));
+ const acars=Object.entries(t.acars_sources||{}).map(([p,x])=>{
+  const info=providerStatus(x.note,x.state,x.matched);
+  info.detail=[info.detail,x.matched!=null?x.matched+' matches':'',x.retry_seconds>0?'Retry allowance in '+Math.ceil(x.retry_seconds/60)+' min':''].filter(Boolean).join(' · ');
+  return providerRow(acarsNames[p]||p,info);
+ });
+ const fieldNames={...labels,dep_scheduled:'Scheduled departure',arr_scheduled:'Scheduled arrival',dep_runway_scheduled:'Scheduled take-off',arr_runway_scheduled:'Scheduled landing',dep_runway_est:'Estimated take-off',arr_runway_est:'Estimated landing',aircraft_type:'Aircraft type',aircraft_hex:'Aircraft ICAO',callsign:'Callsign',arrival_date:'Arrival date',dep_weather:'Departure weather',arr_weather:'Arrival weather'};
+ const provenance=Object.entries(t.fields||{}).filter(([k,f])=>fieldNames[k]&&f?.source).map(([k,f])=>`<div class="ft-provenance-row"><b>${esc(fieldNames[k])}</b><small>${esc(name(f.source))}${received(f.at)?' · '+esc(received(f.at)):''}</small></div>`);
+ if(t.live?.source)provenance.push(`<div class="ft-provenance-row"><b>Live aircraft status</b><small>${esc(name(t.live.source))}${received(t.live.last_observed_at)?' · '+esc(received(t.live.last_observed_at)):''}</small></div>`);
+ const messageSources=(t.messages||[]).filter(m=>m.sources?.length).map(m=>`<div class="ft-provenance-row"><b>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')}${m.label?' · '+esc(m.label):''}</b><small>${esc(m.sources.map(p=>acarsNames[p]||p).join(', '))}</small></div>`);
+ return `<div class="ft-source-panel"><h4>Flight data</h4>${flights.length?flights.join(''):'<small>Waiting for the first lookup.</small>'}${provenance.length?`<details class="ft-source-fold" data-section="field-provenance"><summary>Field sources (${provenance.length})</summary>${provenance.join('')}</details>`:''}${t.acars?`<h4>ACARS sources · AI ${esc(t.acars_ai_key_set?t.acars_ai_status||'Not tested':'not configured')}</h4>${acars.length?acars.join(''):'<small>Waiting for ACARS lookup.</small>'}`:''}${messageSources.length?`<details class="ft-source-fold" data-section="message-provenance"><summary>Message sources (${messageSources.length})</summary><div class="ft-source-scroll">${messageSources.join('')}</div></details>`:''}<details class="ft-source-fold" data-section="source-credits"><summary>Provider links &amp; credits</summary><p class="tiny muted">Data: map.flights. Flight data (c) map.flights, adsb.fi; attribution required. Contains information from Mictronics Aircraft Database under ODC Attribution License (ODC-BY 1.0) and plane-alert-db (sdr-enthusiasts) under ODbL 1.0.</p><small><a href="https://vdliq.com/data" target="_blank" rel="noopener noreferrer">vdlIQ archive</a> · <a href="https://app.airframes.io/messages/historical/" target="_blank" rel="noopener noreferrer">Airframes archive</a> · <a href="https://airframes.io" target="_blank" rel="noopener noreferrer">Airframes.io and its community of feeders</a> · <a href="https://github.com/adsblol/aircraft-data-links-2026/releases" target="_blank" rel="noopener noreferrer">ADSB.lol archive</a> · <a href="https://www.acarsd.org/" target="_blank" rel="noopener noreferrer">ACARSd</a></small></details></div>`;
 }
 function isFutureTrip(t,now=Date.now()/1000){
  // When only a calendar date is known, leave tomorrow visible until its time is known.
@@ -54,17 +88,17 @@ function tripMarkup(t){
   const choices=[[pre+'_runway_actual',runway],[gateKey,gate],[legacy,'Reported actual'],[pre+'_runway_est','Estimated '+runway.toLowerCase()],[pre+'_est','Estimated'],[pre+'_scheduled','Scheduled'],[pre+'_runway_scheduled','Scheduled '+runway.toLowerCase()]];
   const [key,label]=choices.find(([k])=>k&&v(k))||[pre+'_scheduled','Scheduled'];
   const scheduled=v(pre+'_scheduled'),showScheduled=scheduled&&key!==pre+'_scheduled';
-  return `<div class="ft-airport"><span>${dep?'DEPARTURE':'ARRIVAL'}</span><strong>${esc(airport)}</strong><b>${clock(v(key))}</b><small>${label} · airport local</small>${gateKey&&key===pre+'_runway_actual'?`<small>${gate} ${clock(v(gateKey))}</small>`:''}${showScheduled?`<small>Scheduled ${clock(scheduled)}</small>`:''}${source(t,key)}</div>`;
+  return `<div class="ft-airport"><span>${dep?'DEPARTURE':'ARRIVAL'}</span><strong>${esc(airport)}</strong><b>${clock(v(key))}</b><small>${label} · airport local</small>${gateKey&&key===pre+'_runway_actual'?`<small>${gate} ${clock(v(gateKey))}</small>`:''}${showScheduled?`<small>Scheduled ${clock(scheduled)}</small>`:''}</div>`;
  };
  return `<article class="ft-trip" data-trip="${esc(t.id)}"><header class="ft-trip-head"><div><span class="ft-eyebrow">${esc(dateLabel(t.date))}</span><h2>${esc(t.flight)}</h2></div><span class="ft-status">${esc(status(t))}</span></header>
  <div class="ft-route">${timing('dep',t.origin)}<div class="ft-route-line"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 16l9-3V5l2-2 2 2v8l7 3v2l-7-1v4l-2 1-2-1v-4l-9 1z"/></svg></div>${timing('arr',t.destination)}</div>
  <div class="ft-facts">${field(t,'dep_terminal','Terminal')}${field(t,'dep_gate','Departure gate')}${field(t,'belt','Baggage belt')}${field(t,'arr_terminal','Arrival terminal')}${field(t,'arr_gate','Arrival gate')}${field(t,'checkin','Check-in')}</div>
- <div class="ft-airframe"><div><span class="ft-eyebrow">ASSIGNED AIRCRAFT</span><strong>${esc(v('registration')||'Not assigned')}</strong><small>${esc([v('aircraft_type'),v('callsign')].filter(Boolean).join(' · '))}</small>${source(t,'registration')}</div>${v('registration')&&/^[A-Z0-9-]{2,16}$/.test(v('registration'))?`<a class="btn small" href="https://www.flightradar24.com/data/aircraft/${encodeURIComponent(v('registration').toLowerCase())}" target="_blank" rel="noopener noreferrer">Aircraft history ↗</a>`:''}</div>
+ <div class="ft-airframe"><div><span class="ft-eyebrow">ASSIGNED AIRCRAFT</span><strong>${esc(v('registration')||'Not assigned')}</strong><small>${esc([v('aircraft_type'),v('callsign')].filter(Boolean).join(' · '))}</small></div>${v('registration')&&/^[A-Z0-9-]{2,16}$/.test(v('registration'))?`<a class="btn small" href="https://www.flightradar24.com/data/aircraft/${encodeURIComponent(v('registration').toLowerCase())}" target="_blank" rel="noopener noreferrer">Aircraft history ↗</a>`:''}</div>
  ${boardLinks(t)}
- ${t.live?`<div class="ft-live"><b>${esc(t.live.status)}</b><small> · ${esc(t.live.source)} · ${esc(time(t.live.last_observed_at))} UK</small></div>`:''}
- <details class="ft-detail" data-section="weather"><summary>Airport weather</summary><div class="ft-weather">${['dep','arr'].map((k,i)=>`<div><b>${esc(i?t.destination:t.origin)}</b><p>${esc(v(k+'_weather')||'No METAR available yet')}</p>${source(t,k+'_weather')}</div>`).join('')}</div></details>
+ ${t.live?`<div class="ft-live"><b>${esc(t.live.status)}</b></div>`:''}
+ <details class="ft-detail" data-section="weather"><summary>Airport weather</summary><div class="ft-weather">${['dep','arr'].map((k,i)=>`<div><b>${esc(i?t.destination:t.origin)}</b><p>${esc(v(k+'_weather')||'No METAR available yet')}</p></div>`).join('')}</div></details>
  <details class="ft-detail" data-section="acars"><summary>Live ACARS <span>${(t.messages||[]).length}</span></summary>${acarsMarkup(t)}</details>
- <details class="ft-detail" data-section="sources"><summary>Data sources</summary>${t.sources.length?t.sources.map(s=>`<div class="ft-source"><b>${esc(s.provider==='airlabs'?'AirLabs · schedules':name(s.provider))}</b><small>${esc(s.note)}</small></div>`).join(''):'<p class="muted">Waiting for the background worker.</p>'}<p class="tiny muted">Data: map.flights. Flight data (c) map.flights, adsb.fi; attribution required. Contains information from Mictronics Aircraft Database under ODC Attribution License (ODC-BY 1.0) and plane-alert-db (sdr-enthusiasts) under ODbL 1.0.</p></details>
+ <details class="ft-detail" data-section="sources"><summary>Data sources</summary>${dataSourcesMarkup(t)}</details>
  <footer class="ft-controls"><label><input type="checkbox" data-opt="notify" ${t.notify?'checked':''}> Push alerts</label><label><input type="checkbox" data-opt="acars" ${t.acars?'checked':''}> ACARS</label><button class="btn small" data-action="${t.active?'pause':'resume'}">${t.active?'Pause':'Resume'}</button>${!t.active&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)>=0&&((Date.parse(new Date().toISOString().slice(0,10))-Date.parse(t.date))/86400000)<=7?'<button class="btn small" data-action="refresh_timing">Recheck details</button>':''}<button class="btn small" data-action="delete">Remove</button></footer></article>`;
 }
 function renderData(d){
@@ -96,7 +130,7 @@ function renderData(d){
  host.querySelector('.ft-count').textContent=d.trips.filter(t=>t.active).length+' active';
 }
 async function refresh(g=generation){if(updating)return;updating=true;try{const d=await api('');if(g===generation&&host?.isConnected)renderData(d)}catch(e){if(g===generation&&host)host.querySelector('.ft-feedback').textContent=e.message}finally{updating=false}}
-async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Flight details recheck started. See Data sources for the result.':data.action==='refresh_acars'?'ACARS recheck started. See Live ACARS for provider results.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
+async function action(data){if(!host)return;const root=host;try{await api('/action',data);if(root===host){root.querySelector('.ft-feedback').textContent=data.action==='refresh_timing'?'Flight details recheck started. See Data sources for the result.':data.action==='refresh_acars'?'ACARS recheck started. See Data sources for provider results.':'Saved';await refresh()}}catch(e){if(root===host)root.querySelector('.ft-feedback').textContent=e.message}}
 export function stopTrackerPage(){generation++;if(timer)clearInterval(timer);timer=null;host=null;}
 export async function renderTrackerPage(){
  stopTrackerPage();const g=generation;const page=document.querySelector('#page');const q=new URLSearchParams(location.hash.split('?')[1]||'');linkedTrip=q.get('trip')||'';linkedMessage=q.get('message')||'';linkOpened=false;
