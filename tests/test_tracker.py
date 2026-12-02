@@ -188,3 +188,35 @@ class TrackerTests(unittest.TestCase):
                 self.assertEqual(saved[0]['text'],'')
                 self.assertEqual(saved[1]['text'],'TEST WX')
                 self.assertEqual(len(t._saved_acars(c,'x',msgs)),3)
+
+    def test_status_cannot_regress_and_actuals_repair_stale_status(self):
+        f={}
+        t._merge(f,{'status':'Departed','arr_est':'2026-12-02T12:22:00'},'flightbyte',100)
+        self.assertFalse(t._merge(f,{'status':'Expected','arr_est':'2026-12-02T12:15:00'},'aerodatabox',3700))
+        self.assertEqual(f['status']['value'],'Departed')
+        self.assertEqual(f['arr_est']['value'],'2026-12-02T12:22:00')
+        t._merge(f,{'arr_runway_actual':'2026-12-02T12:09:00','arr_gate_actual':'2026-12-02T12:14:00'},'flightbyte',4000)
+        self.assertEqual(f['status']['value'],'Arrived')
+        self.assertFalse(t._merge(f,{'status':'Expected','arr_est':'2026-12-02T12:12:00'},'aerodatabox',8000))
+        self.assertEqual(f['status']['value'],'Arrived')
+        f['status']={'value':'Expected','source':'aerodatabox','at':9000}
+        t._repair_status(f)
+        self.assertEqual(f['status']['value'],'Arrived')
+
+    def test_status_and_eta_are_silent_and_old_assignments_expire(self):
+        now=int(datetime.now(timezone.utc).timestamp())
+        s=dict(self.s,notify=True)
+        f={'status':{'value':'Arrived'},'belt':{'value':'B3'}}
+        with patch.object(t,'_acars_window',return_value=(now-3600,now-7200)):
+            self.assertFalse(t._assignment_push(s,f,'belt',now))
+        with patch.object(t,'_acars_window',return_value=(now-3600,now+3600)):
+            for k in ('status','arr_est','arr_runway_actual','dep_gate','registration'):
+                self.assertFalse(t._assignment_push(s,f,k,now))
+            self.assertTrue(t._assignment_push(s,f,'belt',now))
+        with t.db() as c:
+            c.execute('INSERT INTO trips(id,spec,fields) VALUES(?,?,?)',('x',__import__('json').dumps(s),__import__('json').dumps(f)))
+            c.executemany("INSERT INTO timeline(trip,field,value,source,at,delivery) VALUES('x',?,?, 'flightbyte',?,'pending')",[('status','Expected',now),('arr_est','12:22',now),('belt','B3',now-3600)])
+        with patch.object(t,'_open') as send:
+            t.deliver();send.assert_not_called()
+        with t.db() as c:
+            self.assertEqual([r['delivery'] for r in c.execute('SELECT delivery FROM timeline ORDER BY id')],['suppressed','suppressed','expired'])
