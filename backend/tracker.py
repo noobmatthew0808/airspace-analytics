@@ -529,7 +529,7 @@ def _queue_acars(c,id,m,trip,now):
     expires=float(m.get('timestamp',now))+(3600 if sources=={'avio'} else 7*86400)
     if expires<=now:return
     public=tracker_ai.public_text(m)
-    notify=False
+    notify=False;late=False
     if trip and trip['active']:
         spec=json.loads(trip['spec']);fields=json.loads(trip['fields'])
         window=_acars_window(spec,fields)
@@ -537,11 +537,12 @@ def _queue_acars(c,id,m,trip,now):
         stamp=m.get('timestamp',0)
         notify=bool(spec.get('acars') and spec.get('notify') and spec.get('acars_notify',True) and window
                     and window[0]<=stamp<=min(now+10,window[1]) and stamp>=start
-                    and now<=window[1]+900 and stamp>=now-PUSH_MAX_AGE and m.get('match')!='text match'
+                    and m.get('match')!='text match'
                     and bool(m.get('text')) and sources.intersection(acars.PROVIDERS))
+        late=notify and (stamp<now-PUSH_MAX_AGE or now>window[1]+900)
+        notify=notify and not late
     metadata={k:m.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','sources','id','sequence')}
-    # Retain only content already authorized for public archiving. A weather
-    # extract is not the full raw message; identify it explicitly.
+    # Preserve public vdlIQ records and the separately bounded Airframes copy.
     retained=str(m.get('text') or '') if sources.intersection({'vdliq','vdliq_open'}) and m.get('public_category') in tracker_ai.PUBLIC else ''
     raw_until=0
     # Airframes permits personal noncommercial use. Keep a bounded private
@@ -551,7 +552,7 @@ def _queue_acars(c,id,m,trip,now):
         retained=str(m['text'])[:4000];raw_until=m['timestamp']+86400
     metadata.update(summary_key=fp,text=retained,archived=True,raw_available=bool(m.get('text')),raw_until=raw_until)
     c.execute('INSERT OR IGNORE INTO acars_summaries VALUES(?,?,?,?,?,?,?,?,?)',
-              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'none',json.dumps(metadata)))
+              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'expired' if late else 'none',json.dumps(metadata)))
     # A later provider merge can supply an allowed raw copy; never reset delivery.
     if retained:
         c.execute("UPDATE acars_summaries SET metadata=? WHERE trip=? AND fingerprint=? AND coalesce(json_extract(metadata,'$.text'),'')=''",(json.dumps(metadata),id,fp))
