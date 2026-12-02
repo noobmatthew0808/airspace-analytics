@@ -703,7 +703,7 @@ def _acars_instant(fields,keys,airport):
     # UTC fields are preferred. Only use known airport zones for legacy naive values.
     found=_instant(fields,keys)
     if found is not None:return found
-    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava'}
+    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava','TFS':'Atlantic/Canary','TFN':'Atlantic/Canary'}
     if airport not in zones:return None
     for k in keys:
         try:
