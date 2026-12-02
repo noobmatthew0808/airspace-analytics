@@ -1,3 +1,7 @@
+# v1.10.65 — Cleaner Flight Tracker source layout
+
+- Remove inline provider names and received timestamps from timings, airport facts, aircraft, weather and ACARS message cards. Centralize provider diagnostics, field and message provenance, links and credits in Data sources. Translate known provider statuses into readable labels while retaining details. No backend, collection, notification, API or settings changes.
+
 # v1.10.64 — Clean current flight cards and reliable ACARS notifications
 
 - Remove visible flight timeline; update status and ETA silently, prevent stale status regressions, prefer FlightByte estimates, preserve current arrival/departure facts and suppress obsolete assignment notifications. Stop routine polling after confirmed arrival and post-arrival window. Expire push backlog after 20 minutes. Enable ntfy caching for short summaries and assignment notifications. Show delivery counts and AI status, separate archive-only records, suppress compatible duplicate metadata, retain personal Airframes raw messages locally for 24 hours, retain existing public archive rules, and improve conservative local weather and label summaries. Existing ACARS adapters unchanged.
