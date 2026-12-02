@@ -85,7 +85,9 @@ class TrackerTests(unittest.TestCase):
             t._work(id,spec,'flightbyte','test_key_12345',{},historical=True)
         trip=t.snapshot()['trips'][0]
         self.assertFalse(trip['active'])
-        self.assertNotIn('status',trip['fields'])
+        # The recheck still excludes provider status; runway evidence now derives
+        # Departed, rather than accepting the fixture's unrelated Arrived status.
+        self.assertEqual(trip['fields']['status']['value'],'Departed')
         self.assertEqual(trip['events'][0]['field'],'dep_runway_actual')
         self.assertEqual(trip['events'][0]['delivery'],'none')
     def test_aviationstack_and_airlabs_never_select_ambiguous_leg(self):
