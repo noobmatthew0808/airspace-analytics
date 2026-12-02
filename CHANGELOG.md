@@ -1,3 +1,7 @@
+# v1.10.64 — Clean current flight cards and reliable ACARS notifications
+
+- Remove visible flight timeline; update status and ETA silently, prevent stale status regressions, prefer FlightByte estimates, preserve current arrival/departure facts and suppress obsolete assignment notifications. Stop routine polling after confirmed arrival and post-arrival window. Expire push backlog after 20 minutes. Enable ntfy caching for short summaries and assignment notifications. Show delivery counts and AI status, separate archive-only records, suppress compatible duplicate metadata, retain personal Airframes raw messages locally for 24 hours, retain existing public archive rules, and improve conservative local weather and label summaries. Existing ACARS adapters unchanged.
+
 # v1.10.63 — Groq connection diagnostics
 
 - Identify the HTTP client explicitly and display sanitized Groq permission, authentication and Cloudflare error details. Refresh saved-key and usage indicators after connection testing. No ACARS adapter or polling changes.
