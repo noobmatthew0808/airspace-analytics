@@ -1,3 +1,7 @@
+# v1.10.66 — Flight Tracker live status and departure gates
+
+- Include currently tracked registrations in the existing shared live aircraft cache. Match fresh airborne data by registration, flight time window and compatible callsign or corroborated route; display the observed callsign and preserve confirmed operational status. Do not fabricate take-off time or ETA. Pass matched live callsign to ACARS. Consume FlightByte documented status phase and AirLabs single-flight timing/status fields. Poll closer to departure within existing quotas, include Berlin timezone fallback, and clearly report missing departure gates in provider diagnostics. No ACARS adapter changes.
+
 # v1.10.65 — Cleaner Flight Tracker source layout
 
 - Remove inline provider names and received timestamps from timings, airport facts, aircraft, weather and ACARS message cards. Centralize provider diagnostics, field and message provenance, links and credits in Data sources. Translate known provider statuses into readable labels while retaining details. No backend, collection, notification, API or settings changes.
