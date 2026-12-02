@@ -8,7 +8,7 @@ assert.match(app,/mountTrackerSettings/);
 const {tripMarkup}=new Function(src.slice(0,src.indexOf('function renderData'))+';return {tripMarkup}')();
 const h=tripMarkup({id:'test',flight:'BA123',date:'2026-11-28',origin:'LGW',destination:'BTS',active:true,fields:{dep_gate:{value:'<img onerror=alert(1)>',source:'flightbyte',at:1795800000}},events:[],sources:[]});
 assert.match(h,/&lt;img/);assert.doesNotMatch(h,/<img onerror/);
-for(const value of ['Departure gate','Baggage belt','Flight timeline','Live ACARS','Data sources','Push alerts'])assert(h.includes(value));
+for(const value of ['Departure gate','Baggage belt','Live ACARS','Data sources','Push alerts'])assert(h.includes(value));
 assert.match(src,/SUGGESTED FROM YOUR FLIGHTS LOG/);
 assert.match(src,/api\('\/action',\{\.\.\.d,action:'add'\}\)/);
 const f=(value,source='flightbyte')=>({value,source,at:1795800000});
@@ -44,7 +44,8 @@ assert.match(ac,/Searching G-EZDL/);
 
 const saved=tripMarkup({...dated,date:new Date().toISOString().slice(0,10),active:false,acars:true,fields:{},messages:[{timestamp:1795800000,reg:'G-EZDL',protocol:'VDL2',text:'',sources:['vdliq'],archived:true}],acars_status:'Searching G-EZDL / 405B65'});
 assert.match(saved,/405B65/);
-assert.match(saved,/Message metadata retained/);
+assert.match(saved,/Archive-only records/);
+assert.match(saved,/Raw text no longer available/);
 
 const {splitTrips}=new Function(src.slice(0,src.indexOf('function renderData'))+';return {splitTrips}')();
 const now=1796126400;
@@ -55,7 +56,7 @@ const summarized=tripMarkup({...dated,acars:true,fields:{},messages:[{timestamp:
 assert.match(summarized,/class="ft-acars-summary">&lt;short summary&gt;/);
 assert.match(summarized,/class="ft-acars-raw">&lt;raw text&gt;/);
 assert.match(summarized,/data-message="sample"/);
-assert.match(summarized,/AI summary · Notified/);
+assert.match(summarized,/AI summary · Sent to ntfy/);
 assert.match(summarized,/data-opt="acars_notify"/);
 assert.match(src,/Future flights/);
 assert.match(src,/linkedMessage=q.get\('message'\)/);
@@ -64,3 +65,7 @@ const css=fs.readFileSync('frontend/tracker.css','utf8');
 assert.match(css,/height:42px/);
 assert.match(css,/\.ft-messages \.ft-acars-raw/);
 console.log('ACARS summary, deep-link and 24-hour grouping checks passed');
+
+assert.doesNotMatch(h,/Flight timeline/);
+assert.match(summarized,/sent · .*queued/);
+assert.match(saved,/ACARS sources · AI/);

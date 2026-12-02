@@ -20,3 +20,5 @@
 .ft-acars-diagnostics summary{font-weight:500;color:var(--muted)}
 .ft-message-selected{outline:2px solid var(--aqua);outline-offset:-2px}
 @media(max-width:600px){.ft-form{gap:10px}.ft-form-options{min-height:42px;gap:4px}.ft-form-options label{font-size:11px}}
+
+.ft-acars-counts{display:block;color:var(--muted);font-size:11px;margin:4px 0 8px}.ft-acars-diagnostics>summary{overflow-wrap:anywhere}
