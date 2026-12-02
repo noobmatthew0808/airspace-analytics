@@ -162,3 +162,13 @@ class TrackerAI(unittest.TestCase):
         self.assertIn('visibility 10 km or more',ai.fallback(self.msg))
         self.assertIn('QNH 1015',ai.fallback(self.msg))
         self.assertIn('link-test',ai.fallback(dict(self.msg,text='TEST',label='Q0')))
+
+    def test_late_provider_message_is_counted_not_sent(self):
+        self.spec['acars_since']=self.now-3600
+        self.trip['spec']=json.dumps(self.spec)
+        late=dict(self.msg,timestamp=self.now-1500)
+        with t.db() as c:
+            self.queue(c,late)
+            row=c.execute('SELECT delivery FROM acars_summaries').fetchone()
+            self.assertEqual(row['delivery'],'expired')
+            self.assertEqual(t._saved_acars(c,'trip',[])[0]['text'],late['text'])
