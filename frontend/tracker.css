@@ -22,3 +22,18 @@
 @media(max-width:600px){.ft-form{gap:10px}.ft-form-options{min-height:42px;gap:4px}.ft-form-options label{font-size:11px}}
 
 .ft-acars-counts{display:block;color:var(--muted);font-size:11px;margin:4px 0 8px}.ft-acars-diagnostics>summary{overflow-wrap:anywhere}
+
+/* Provenance belongs in the collapsed Data sources section. */
+.ft-source-panel{margin-top:10px;display:grid;gap:4px}
+.ft-source-panel h4{font-size:12px;color:var(--muted);margin:10px 0 3px}
+.ft-source-row,.ft-provenance-row{padding:7px 0;border-bottom:1px solid var(--line);min-width:0}
+.ft-source-top{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px}
+.ft-source-state{font-size:11px;color:var(--muted);font-weight:600}
+.ft-source-state[data-tone=ok]{color:var(--aqua)}
+.ft-source-state[data-tone=wait]{color:#d9b76c}
+.ft-source-state[data-tone=issue]{color:#e49393}
+.ft-source-row small,.ft-provenance-row small{display:block;margin-top:3px;font-size:11px}
+.ft-provenance-row b{font-size:12px}
+.ft-source-fold{margin:6px 0}
+.ft-source-fold>summary{font-size:12px;font-weight:500;color:var(--muted)}
+.ft-source-scroll{max-height:260px;overflow:auto}
