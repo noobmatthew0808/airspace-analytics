@@ -61,16 +61,39 @@ def key_for(m):
     identity=[stamp,text] if text else [stamp,m.get('id'),m.get('label'),m.get('protocol')]
     return hashlib.sha256(json.dumps(identity,ensure_ascii=False).encode()).hexdigest()
 
+def _weather_summary(text):
+    # Decode only standard, explicit METAR/SPECI fields; never guess.
+    match=re.search(r'\b(?:METAR|SPECI)\s+([A-Z]{4})\s+\d{6}Z\s+(?:AUTO\s+|COR\s+)?((?:\d{3}|VRB)\d{2,3}(?:G\d{2,3})?KT)\b',text)
+    if not match:return ''
+    airport,wind=match.groups()
+    direction=wind[:3]
+    speed=wind[3:-2].split('G')
+    details=[('variable wind' if direction=='VRB' else 'wind '+direction+'°')+' at '+str(int(speed[0]))+' kt'+(' gusting '+str(int(speed[1]))+' kt' if len(speed)>1 else '')]
+    # Read only weather groups following the explicit wind observation.
+    rest=text[match.end():].strip().split()
+    if rest and re.fullmatch(r'9999|CAVOK',rest[0]):details.append('visibility 10 km or more')
+    elif rest and re.fullmatch(r'\d{4}',rest[0]):details.append('visibility '+str(int(rest[0]))+' m')
+    for token in rest[:12]:
+        if re.fullmatch(r'Q\d{4}',token):details.append('QNH '+str(int(token[1:]))+' hPa');break
+    return airport+' weather: '+', '.join(details)+'.'
+
 def fallback(m):
     text=str(m.get('text') or '').strip()
-    if not text:return 'Datalink record received; message content unavailable.'
+    label=str(m.get('label') or '').strip().upper()
+    tag=' (label '+label+')' if re.fullmatch(r'[A-Z0-9_]{1,3}',label) else ''
+    if not text:return 'Archive record; raw message unavailable.'
     upper=text.upper()
+    wx=_weather_summary(upper)
+    if wx:return wx
     if re.search(r'\b(?:METAR|TAF|ATIS)\b',upper):return 'Airport weather or information report received.'
     if re.search(r'\b(?:OUT|OFF|ON|IN)\s*[:=]\s*\d{4}\b',upper) or re.search(r'\bOOOI\b',upper):return 'Aircraft movement-time report received.'
     if re.search(r'\b(?:POS REPORT|POSITION REPORT|POSITION REPORTING)\b',upper):return 'Aircraft position report received.'
     if len(text)>40 and (sum(x.isdigit() for x in text)/len(text)>.35 or re.search(r'(?:\d{3,},){3}',text)):
-        return 'Encoded technical report; individual fields are not reliably decoded.'
-    return 'Datalink message received; meaning not verified.'
+        return 'Encoded technical report'+tag+'; fields not decoded.'
+    if label=='Q0':return 'ACARS link-test message (Q0).'
+    if label=='Q2':return 'Estimated-arrival report (Q2); contents not decoded.'
+    if label=='H1':return 'Terminal datalink message (H1); contents not decoded.'
+    return (str(m.get('protocol') or 'ACARS')[:20]+' message'+tag+'; contents not decoded.')[:160]
 
 def public_text(m):
     # Only classified public text or an independently recognizable published

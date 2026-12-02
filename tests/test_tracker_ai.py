@@ -77,12 +77,13 @@ class TrackerAI(unittest.TestCase):
             t._deliver_acars()
         self.assertEqual(len(calls),1)
         self.assertEqual(calls[0].data,b'Wind 240 degrees at 10 knots.')
+        self.assertEqual(calls[0].get_header('Cache'),'yes')
         self.assertEqual(calls[0].get_header('Click'),'http://192.168.1.20/analytics#tracker?trip=trip&message='+ai.key_for(self.msg))
         self.assertNotIn('gsk_fixture_key',str(t.settings()))
         with t.db() as c:
             rows=t._saved_acars(c,'trip',[])
             t._attach_summaries(c,'trip',rows)
-            self.assertEqual(rows[0]['text'],'')
+            self.assertEqual(rows[0]['text'],self.msg['text'])
             self.assertEqual(rows[0]['notification'],'sent')
     def test_free_limit_fallback_and_connection_test(self):
         t.save_key({'provider':'groq','key':'gsk_fixture_key'})
@@ -125,3 +126,49 @@ class TrackerAI(unittest.TestCase):
         self.assertFalse(r['ok'])
         self.assertIn('project permissions',r['message'])
         self.assertEqual(t.settings()['groq']['status'],r['message'])
+
+    def test_raw_retention_and_expiration(self):
+        m=dict(self.msg,text='Unclassified aircraft message')
+        with t.db() as c:
+            self.queue(c,m)
+            result=t._saved_acars(c,'trip',[])
+            self.assertEqual(result[0]['text'],m['text'])
+            r=c.execute('SELECT public_text,metadata FROM acars_summaries').fetchone()
+            self.assertEqual(r['public_text'],'')
+            self.assertAlmostEqual(json.loads(r['metadata'])['raw_until'],m['timestamp']+86400)
+        with patch.object(t.time,'time',return_value=self.now+90000):
+            with t.db() as c:self.assertEqual(t._saved_acars(c,'trip',[])[0]['text'],'')
+
+    def test_old_acars_queue_does_not_send_and_archive_only_not_push(self):
+        with t.db() as c:
+            c.execute('INSERT INTO trips(id,spec,fields) VALUES(?,?,?)',('trip',json.dumps(self.spec),'{}'))
+            self.queue(c,self.msg)
+            self.queue(c,dict(self.msg,timestamp=self.now-10,text='',sources=['adsblol_archive']))
+            c.execute("UPDATE acars_summaries SET observed=? WHERE delivery='pending'",(self.now-3600,))
+        with patch.object(t,'_open') as send:
+            t._deliver_acars();send.assert_not_called()
+        with t.db() as c:
+            self.assertEqual({r['delivery'] for r in c.execute('SELECT delivery FROM acars_summaries')},{'none','expired'})
+
+    def test_metadata_duplicate_hidden_without_losing_raw(self):
+        m=dict(self.msg,label='H1',hex='abcdef')
+        a=dict(m,text='',sources=['adsblol_archive'],id='meta')
+        with t.db() as c:
+            self.queue(c,m);self.queue(c,a)
+            self.assertEqual(len(t._saved_acars(c,'trip',[m,a])),1)
+            self.assertEqual(t._saved_acars(c,'trip',[m,a])[0]['text'],m['text'])
+
+    def test_local_weather_and_label_summary(self):
+        self.assertIn('visibility 10 km or more',ai.fallback(self.msg))
+        self.assertIn('QNH 1015',ai.fallback(self.msg))
+        self.assertIn('link-test',ai.fallback(dict(self.msg,text='TEST',label='Q0')))
+
+    def test_late_provider_message_is_counted_not_sent(self):
+        self.spec['acars_since']=self.now-3600
+        self.trip['spec']=json.dumps(self.spec)
+        late=dict(self.msg,timestamp=self.now-1500)
+        with t.db() as c:
+            self.queue(c,late)
+            row=c.execute('SELECT delivery FROM acars_summaries').fetchone()
+            self.assertEqual(row['delivery'],'expired')
+            self.assertEqual(t._saved_acars(c,'trip',[])[0]['text'],late['text'])

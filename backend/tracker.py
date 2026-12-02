@@ -21,6 +21,15 @@ LABELS={'dep_gate':'Departure gate','arr_gate':'Arrival gate','dep_terminal':'De
         'dep_gate_actual':'Gate departure','arr_gate_actual':'Gate arrival',
         'dep_runway_actual':'Take-off','arr_runway_actual':'Landing'}
 AIRPORT_FIELDS=frozenset(('dep_gate','arr_gate','dep_terminal','arr_terminal','belt','checkin'))
+PUSH_FIELDS=AIRPORT_FIELDS|{'registration'}
+PUSH_MAX_AGE=20*60
+STATUS_ALIASES={'scheduled':('Scheduled',0),'expected':('Scheduled',0),'unknown':('Scheduled',0),
+    'delayed':('Delayed',0),'checkin':('Check-in',1),'check-in':('Check-in',1),'boarding':('Boarding',2),
+    'gateclosed':('Gate closed',3),'gate closed':('Gate closed',3),'departed':('Departed',4),
+    'active':('Departed',4),'enroute':('Departed',4),'en route':('Departed',4),'airborne':('Departed',4),
+    'inflight':('Departed',4),'in flight':('Departed',4),'approaching':('Departed',4),
+    'landed':('Landed',5),'arrived':('Arrived',6),'completed':('Arrived',6),
+    'canceled':('Cancelled',7),'cancelled':('Cancelled',7),'diverted':('Diverted',7)}
 _lock=threading.RLock()
 _started=False
 _busy=set()
@@ -395,15 +404,61 @@ def _claim(c,id,p,s,now,fields=None,scope=None):
     c.execute('INSERT INTO attempts VALUES(?,?)',(p,now))
     c.execute('INSERT OR REPLACE INTO state VALUES(?,?,?,?)',(id,slot,now+delay,'Checking'))
     return True
+def _status(value):
+    return STATUS_ALIASES.get(str(value or '').strip().lower().replace('_',' '),(str(value or ''),-1))
+
+def _effective_status(fields):
+    current=_dict(fields.get('status'))
+    label,rank=_status(current.get('value'))
+    # A confirmed arrival/departure is stronger than a stale schedule status.
+    evidence=[('arr_gate_actual','Arrived',6),('arr_runway_actual','Landed',5),('arr_actual','Landed',5),
+              ('dep_runway_actual','Departed',4),('dep_gate_actual','Departed',4),('dep_actual','Departed',4)]
+    for key,name,phase in evidence:
+        if _field(fields,key) and phase>rank:
+            current=dict(fields[key],value=name);label,rank=name,phase
+    if current and label:return dict(current,value=label)
+    return {}
+
+def _repair_status(fields):
+    status=_effective_status(fields)
+    if status:fields['status']=status
+
+def _assignment_push(spec,fields,k,now):
+    if k not in PUSH_FIELDS or not spec.get('notify'):return False
+    if _due_date(spec,now)<-1:return False
+    window=_acars_window(spec,fields)
+    phase=_status(_field(fields,'status'))[1]
+    if phase>=7:return False
+    if k in ('dep_gate','dep_terminal','checkin','registration') and phase>=4:return False
+    if window and now>window[1]+3600:return False
+    if phase>=5 and not window:return False
+    return True
+
 def _merge(fields,values,p,now):
     changes=[]
     for k,v in values.items():
         v=_text(v)
         if not v:continue
         previous=_dict(fields.get(k));old=previous.get('value')
-        if previous and previous.get('source')!=p and PRIORITY.get(previous.get('source'),0)>PRIORITY[p] and (k.endswith('_actual') or now-previous.get('at',0)<1800):continue
+        if k=='status':
+            previous=_effective_status(fields);old=previous.get('value')
+            v,rank=_status(v);oldrank=_status(old)[1]
+            if oldrank>=4 and (rank<oldrank or (oldrank>=5 and rank==7)):continue
+            if rank<0 and oldrank>=0:continue
+            # Operational progression is allowed from any matching provider.
+            if rank>oldrank:previous={}
+        if k.endswith('_est') and (_field(fields,k[:3]+'_actual') or _field(fields,k[:3]+'_gate_actual') or _field(fields,k[:3]+'_runway_actual')):continue
+        if previous and previous.get('source')!=p:
+            oldp=PRIORITY.get(previous.get('source'),0);newp=PRIORITY[p]
+            # FlightByte wins ties with AeroDataBox on estimates.
+            if k.endswith('_est') or '_window_estimated' in k:
+                if previous.get('source')=='flightbyte':oldp+=.5
+                if p=='flightbyte':newp+=.5
+                if oldp>newp and now-previous.get('at',0)<7200:continue
+            if oldp>newp and (k.endswith('_actual') or now-previous.get('at',0)<1800):continue
         if old!=v and k in LABELS:changes.append((k,v))
         fields[k]={'value':v,'source':p,'at':now}
+    _repair_status(fields)
     return changes
 def _board_request(s,key,fields,direction):
     day=s['date'] if direction=='dep' else s.get('arrival_date') or _field(fields,'arrival_date')
@@ -441,7 +496,10 @@ def _work(id,s,p,key,fields,scope=None,historical=False):
                 changes=_merge(current,result,p,now)
                 c.execute('UPDATE trips SET fields=? WHERE id=?',(json.dumps(current),id))
                 for k,v in changes:
-                    c.execute('INSERT INTO timeline(trip,field,value,source,at,delivery) VALUES(?,?,?,?,?,?)',(id,k,v,p,now,'pending' if spec['notify'] and not historical else 'none'))
+                    push=_assignment_push(spec,current,k,now) and not historical
+                    # Superseded assignments must not be delivered from the backlog.
+                    if push:c.execute("UPDATE timeline SET delivery='superseded' WHERE trip=? AND field=? AND delivery='pending'",(id,k))
+                    c.execute('INSERT INTO timeline(trip,field,value,source,at,delivery) VALUES(?,?,?,?,?,?)',(id,k,v,p,now,'pending' if push else 'none'))
                 slot=p if not scope else p+'-'+scope
                 c.execute('UPDATE state SET note=? WHERE trip=? AND provider=?',(note,id,slot))
                 if 'HTTP 429' in note or 'HTTP 402' in note or 'HTTP 401' in note or 'HTTP 403' in note:
@@ -466,12 +524,12 @@ def _ai_usage(c,now,window):
 
 def _queue_acars(c,id,m,trip,now):
     fp=tracker_ai.key_for(m)
-    # Retain no raw text except the explicitly public subset already eligible for archiving.
+    # Raw retention is bounded by source; only eligible public text goes to AI.
     sources=set(m.get('sources',[]))
     expires=float(m.get('timestamp',now))+(3600 if sources=={'avio'} else 7*86400)
     if expires<=now:return
     public=tracker_ai.public_text(m)
-    notify=False
+    notify=False;late=False
     if trip and trip['active']:
         spec=json.loads(trip['spec']);fields=json.loads(trip['fields'])
         window=_acars_window(spec,fields)
@@ -479,12 +537,25 @@ def _queue_acars(c,id,m,trip,now):
         stamp=m.get('timestamp',0)
         notify=bool(spec.get('acars') and spec.get('notify') and spec.get('acars_notify',True) and window
                     and window[0]<=stamp<=min(now+10,window[1]) and stamp>=start
-                    and now<=window[1]+900 and m.get('match')!='text match'
-                    and sources.intersection(acars.PROVIDERS))
-    metadata={k:m.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','sources')}
-    metadata.update(summary_key=fp,text='',archived=True)
+                    and m.get('match')!='text match'
+                    and bool(m.get('text')) and sources.intersection(acars.PROVIDERS))
+        late=notify and (stamp<now-PUSH_MAX_AGE or now>window[1]+900)
+        notify=notify and not late
+    metadata={k:m.get(k) for k in ('timestamp','reg','flight','hex','protocol','label','sources','id','sequence')}
+    # Preserve public vdlIQ records and the separately bounded Airframes copy.
+    retained=str(m.get('text') or '') if sources.intersection({'vdliq','vdliq_open'}) and m.get('public_category') in tracker_ai.PUBLIC else ''
+    raw_until=0
+    # Airframes permits personal noncommercial use. Keep a bounded private
+    # local copy of returned flight messages for 24 hours, not a bulk archive.
+    # No unclassified raw text is sent to Groq or ntfy.
+    if not retained and 'airframes' in sources and m.get('match')!='text match' and m.get('text') and now<m['timestamp']+86400:
+        retained=str(m['text'])[:4000];raw_until=m['timestamp']+86400
+    metadata.update(summary_key=fp,text=retained,archived=True,raw_available=bool(m.get('text')),raw_until=raw_until)
     c.execute('INSERT OR IGNORE INTO acars_summaries VALUES(?,?,?,?,?,?,?,?,?)',
-              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'none',json.dumps(metadata)))
+              (id,fp,m['timestamp'],expires,tracker_ai.fallback(m),public,'pending' if public else 'local','pending' if notify else 'expired' if late else 'none',json.dumps(metadata)))
+    # A later provider merge can supply an allowed raw copy; never reset delivery.
+    if retained:
+        c.execute("UPDATE acars_summaries SET metadata=? WHERE trip=? AND fingerprint=? AND coalesce(json_extract(metadata,'$.text'),'')=''",(json.dumps(metadata),id,fp))
 
 def _capture_acars(c,id):
     session=_sessions.get(id)
@@ -516,8 +587,23 @@ def _saved_acars(c,id,live):
         fp=m.get('summary_key') or tracker_ai.key_for(m)
         if fp not in found:found[fp]=m
     for row in c.execute('SELECT fingerprint,metadata FROM acars_summaries WHERE trip=? AND expires>? ORDER BY observed DESC LIMIT 500',(id,time.time())):
-        if row['fingerprint'] not in found:found[row['fingerprint']]=json.loads(row['metadata'])
-    return sorted(found.values(),key=lambda m:m.get('timestamp',0),reverse=True)[:500]
+        m=json.loads(row['metadata'])
+        if m.get('raw_until') and m['raw_until']<=time.time():m['text']=''
+        if row['fingerprint'] not in found or (m.get('text') and not found[row['fingerprint']].get('text')):found[row['fingerprint']]=m
+    # Archive metadata is supplementary, not a second copy of a visible raw
+    # message. Suppress only matching metadata records with compatible identity.
+    raw=[m for m in found.values() if m.get('text')]
+    def duplicate_metadata(m):
+        if m.get('text') or not m.get('label') or m.get('raw_available'):return False
+        for x in raw:
+            if abs(x.get('timestamp',0)-m.get('timestamp',0))>2 or x.get('label')!=m.get('label'):continue
+            if m.get('sequence') and x.get('sequence') and m['sequence']!=x['sequence']:continue
+            if m.get('protocol') and x.get('protocol') and m['protocol']!=x['protocol']:continue
+            if m.get('hex') and x.get('hex') and m['hex']!=x['hex']:continue
+            if m.get('reg') and x.get('reg') and _norm(m['reg'])!=_norm(x['reg']):continue
+            if (m.get('hex') and m['hex']==x.get('hex')) or (m.get('reg') and _norm(m['reg'])==_norm(x.get('reg'))):return True
+        return False
+    return sorted((m for m in found.values() if not duplicate_metadata(m)),key=lambda m:m.get('timestamp',0),reverse=True)[:500]
 
 def _attach_summaries(c,id,items):
     summaries={r['fingerprint']:r for r in c.execute('SELECT fingerprint,summary,ai_state,delivery FROM acars_summaries WHERE trip=?',(id,))}
@@ -565,6 +651,10 @@ def _summarize_pending():
         except ValueError:cooldown=0
         allowed=bool(key and now>=cooldown and day<tracker_ai.DAILY_REQUESTS and dt+tokens<=tracker_ai.DAILY_TOKENS
                      and minute<tracker_ai.MINUTE_REQUESTS and mt+tokens<=tracker_ai.MINUTE_TOKENS)
+        # Preserve eligible summaries when only the minute bucket is exhausted.
+        # A pending live notification still gets its local summary if waiting
+        # would be too late, or if the key/day budget is unavailable.
+        if not allowed and key and now>=cooldown and day<tracker_ai.DAILY_REQUESTS and dt+tokens<=tracker_ai.DAILY_TOKENS and all(now-r['observed']<PUSH_MAX_AGE-60 for r in rows):return
         # Claim usage before I/O; no quota reset by restart or changing keys.
         if allowed:c.execute('INSERT INTO ai_attempts VALUES(?,?)',(now,tokens))
         for r in rows:c.execute("UPDATE acars_summaries SET ai_state='local',public_text='' WHERE trip=? AND fingerprint=?",(r['trip'],r['fingerprint']))
@@ -583,8 +673,10 @@ def _summarize_pending():
 
 def _deliver_acars():
     with _lock,db() as c:
+        now=time.time()
+        c.execute("UPDATE acars_summaries SET delivery='expired' WHERE delivery='pending' AND observed<?",(now-PUSH_MAX_AGE,))
         try:
-            if time.time()<float(_ai_config(c).get('push_next','0')):return
+            if now<float(_ai_config(c).get('push_next','0')):return
         except ValueError:pass
         row=c.execute("SELECT a.*,t.spec,t.active FROM acars_summaries a JOIN trips t ON t.id=a.trip WHERE a.delivery='pending' AND a.ai_state!='pending' ORDER BY a.observed LIMIT 1").fetchone()
         if not row:return
@@ -595,7 +687,7 @@ def _deliver_acars():
         try:
             with alerts._lock,alerts.connect() as c:cfg,token=alerts.notifier(c)
             if cfg['topic']:
-                headers={'Title':spec['flight']+' - ACARS','Priority':'3','Cache':'no','Content-Type':'text/plain'}
+                headers={'Title':spec['flight']+' - ACARS','Priority':'3','Cache':'yes','Content-Type':'text/plain'}
                 if not base:
                     local=alerts._tar1090_local_click_url()
                     if local:base=local.split(':1099/')[0]
@@ -623,7 +715,7 @@ def _acars_instant(fields,keys,airport):
     # UTC fields are preferred. Only use known airport zones for legacy naive values.
     found=_instant(fields,keys)
     if found is not None:return found
-    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava'}
+    zones={'LGW':'Europe/London','LTN':'Europe/London','JER':'Europe/Jersey','TAT':'Europe/Bratislava','BTS':'Europe/Bratislava','TFS':'Atlantic/Canary','TFN':'Atlantic/Canary'}
     if airport not in zones:return None
     for k in keys:
         try:
@@ -657,6 +749,7 @@ def tick():
         c.execute('DELETE FROM attempts WHERE at<?',(now-32*86400,))
         c.execute('DELETE FROM acars_history WHERE observed<?',(now-7*86400,))
         c.execute('DELETE FROM acars_summaries WHERE expires<=?',(now,))
+        c.execute("UPDATE acars_summaries SET metadata=json_set(metadata,'$.text','','$.raw_until',0) WHERE json_extract(metadata,'$.raw_until')>0 AND json_extract(metadata,'$.raw_until')<=?",(now,))
         c.execute('DELETE FROM ai_attempts WHERE at<?',(now-86400,))
         for id,session in list(_sessions.items()):
             _capture_acars(c,id)
@@ -665,11 +758,15 @@ def tick():
         c.execute("DELETE FROM timeline WHERE at<?",(now-7*86400,))
         for row in c.execute('SELECT id,fields FROM trips').fetchall():
             fields=json.loads(row['fields']);trim={k:v for k,v in fields.items() if now-v.get('at',0)<7*86400}
+            _repair_status(trim)
             if trim!=fields:c.execute('UPDATE trips SET fields=? WHERE id=?',(json.dumps(trim),row['id']))
         for row in rows:
             id=row['id'];s=json.loads(row['spec']);fields=json.loads(row['fields'])
             if _due_date(s,now)<-2:
                 c.execute('UPDATE trips SET active=0 WHERE id=?',(id,));continue
+            _repair_status(fields)
+            window=_acars_window(s,fields)
+            if _status(_field(fields,'status'))[1] in (5,6) and window and now>window[1]+3600:continue
             for p,key in {**keys,'mapflights':mapkey,'weather':''}.items():
                 if p not in PROVIDERS or p in _busy or not _eligible(s,p,now) or (p!='weather' and not key):continue
                 # Avoid spending scarce fallback calls if the airport board is current
@@ -715,17 +812,21 @@ def tick():
 
 def deliver():
     with _lock,db() as c:
-        row=c.execute("SELECT t.*,s.spec,s.active FROM timeline t JOIN trips s ON t.trip=s.id WHERE delivery='pending' ORDER BY t.id LIMIT 1").fetchone()
+        now=time.time()
+        c.execute("UPDATE timeline SET delivery='expired' WHERE delivery='pending' AND at<?",(now-PUSH_MAX_AGE,))
+        c.execute("UPDATE timeline SET delivery='suppressed' WHERE delivery='pending' AND field NOT IN ("+','.join('?' for _ in PUSH_FIELDS)+")",tuple(PUSH_FIELDS))
+        row=c.execute("SELECT t.*,s.spec,s.active,s.fields FROM timeline t JOIN trips s ON t.trip=s.id WHERE delivery='pending' ORDER BY t.id LIMIT 1").fetchone()
         if not row:return
         spec=json.loads(row['spec'])
         # Claim before send to avoid repeated notifications on restart.
         c.execute("UPDATE timeline SET delivery='sending' WHERE id=?",(row['id'],))
     state='skipped'
-    if spec['notify'] and row['active']:
+    fields=json.loads(row['fields']);_repair_status(fields)
+    if row['active'] and _assignment_push(spec,fields,row['field'],time.time()) and _field(fields,row['field'])==row['value']:
         try:
             with alerts._lock,alerts.connect() as c:cfg,token=alerts.notifier(c)
             if cfg['topic']:
-                headers={'Title':spec['flight']+' - '+LABELS[row['field']],'Priority':'3','Cache':'no','Content-Type':'text/plain'}
+                headers={'Title':spec['flight']+' - '+LABELS[row['field']],'Priority':'3','Cache':'yes','Content-Type':'text/plain'}
                 if token:headers['Authorization']='Bearer '+token
                 body=(LABELS[row['field']]+': '+row['value']+' ('+PROVIDERS[row['source']][0]+')').encode()
                 with _open(Request(cfg['server']+'/'+cfg['topic'],data=body,headers=headers,method='POST')) as response:
@@ -739,6 +840,7 @@ def snapshot():
         result=[]
         for row in c.execute('SELECT * FROM trips ORDER BY active DESC').fetchall():
             s=json.loads(row['spec']);fields=json.loads(row['fields']);id=row['id']
+            _repair_status(fields)
             item={**s,'id':id,'active':bool(row['active']),'fields':fields,'sources':[dict(x) for x in c.execute('SELECT provider,note,next FROM state WHERE trip=?',(id,))],
                   'events':[dict(x) for x in c.execute('SELECT field,value,source,at,delivery FROM timeline WHERE trip=? ORDER BY id DESC LIMIT 25',(id,))]}
             item['departure_epoch']=_acars_instant(fields,('dep_window_scheduled','dep_scheduled','dep_window_estimated','dep_est'),s['origin'])
@@ -761,6 +863,10 @@ def snapshot():
                     except ValueError:pass
                 item['messages']=_saved_acars(c,id,item.get('messages',[]))
                 _attach_summaries(c,id,item['messages'])
+                counts={r['delivery']:r['n'] for r in c.execute('SELECT delivery,count(*) AS n FROM acars_summaries WHERE trip=? GROUP BY delivery',(id,))}
+                item['acars_delivery']=counts
+                item['acars_ai_status']=_ai_config(c).get('status','Not tested')
+                item['acars_ai_key_set']=bool(_keys(c).get('groq'))
             result.append(item)
         existing=[dict(x) for x in result]
     # No network request when opening tracker: use the existing log cache.
