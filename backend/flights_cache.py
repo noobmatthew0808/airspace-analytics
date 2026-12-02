@@ -18,6 +18,7 @@ _lock = threading.Lock()
 _started = False
 _entries = {}
 _cursor = 0
+_tracker_regs = ()
 
 
 def _valid(reg):
@@ -154,6 +155,17 @@ def _registrations(rows):
         and _valid(reg)))[:MAX_TRACKED]
 
 
+def set_tracker_registrations(regs):
+    # Share the existing bounded worker and provider quotas; no extra poller.
+    global _tracker_regs
+    with _lock:
+        _tracker_regs=tuple(dict.fromkeys(r for r in regs if _valid(r)))[:20]
+
+def _combined_registrations(rows):
+    logged=_registrations(rows)
+    with _lock:tracked=_tracker_regs
+    return list(dict.fromkeys((*tracked,*logged)))[:MAX_TRACKED]
+
 def _refresh(regs):
     global _cursor
     if not regs:
@@ -190,7 +202,7 @@ def _run():
             current_rows=flights_log._CACHE.get('rows')
             if current_rows is not None:
                 rows=list(current_rows)
-            _refresh(_registrations(rows))
+            _refresh(_combined_registrations(rows))
         except Exception as error:
             print('Flights background refresh failed: '+type(error).__name__, flush=True)
         time.sleep(PERIOD)

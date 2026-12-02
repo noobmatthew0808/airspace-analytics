@@ -131,7 +131,7 @@ class TrackerTests(unittest.TestCase):
         r={'flight_iata':'BA123','dep_iata':'LGW','arr_iata':'BTS','dep_time':self.day+' 10:00','dep_gate':'12','arr_baggage':'4','arr_gate':'A2','dep_actual':self.day+' 10:03','status':'landed'}
         d=t.parse_airlabs_flight({'response':r},self.s)
         self.assertEqual(d['dep_gate'],'12');self.assertEqual(d['belt'],'4');self.assertEqual(d['arr_gate'],'A2')
-        self.assertNotIn('dep_actual',d);self.assertNotIn('status',d)
+        self.assertEqual(d['dep_actual'],self.day+'T10:03:00');self.assertEqual(d['status'],'landed')
         self.assertFalse(t.parse_airlabs_flight({'response':dict(r,dep_time='2020-01-01 10:00')},self.s))
         self.assertFalse(t.parse_airlabs_flight({'response':dict(r,arr_iata='TAT')},self.s))
     def test_airport_windows_use_absolute_times(self):
@@ -222,3 +222,36 @@ class TrackerTests(unittest.TestCase):
             t.deliver();send.assert_not_called()
         with t.db() as c:
             self.assertEqual([r['delivery'] for r in c.execute('SELECT delivery FROM timeline ORDER BY id')],['suppressed','suppressed','expired'])
+
+    def test_live_tracker_accepts_operational_callsign_only_with_matching_route(self):
+        now=datetime(2026,12,2,18,15,tzinfo=timezone.utc).timestamp()
+        spec=dict(self.s,flight='U28625',date='2026-12-02',destination='BER')
+        fields={k:{'value':v} for k,v in {'registration':'G-UJEB','callsign':'EZY8625','dep_scheduled':'2026-12-02T18:00:00','arr_scheduled':'2026-12-02T20:55:00','status':'Scheduled'}.items()}
+        obs=dict(status='Flying LGW–BER',callsign='EZY98TR',route='LGW–BER',route_confidence='plausible',last_observed_at=now-3,source='Your antenna',hex='abcdef')
+        self.assertEqual(t._acars_window(spec,fields),(now-4500,now+7800))
+        with patch.object(t.flights_cache,'_started',True),patch.object(t.flights_cache,'read',return_value={'aircraft':{'G-UJEB':obs}}):
+            self.assertEqual(t._matched_live(spec,fields,now)['callsign'],'EZY98TR')
+            self.assertEqual(t._matched_live(spec,fields,now)['status'],'Airborne')
+            obs['route']='BER–LGW'
+            self.assertFalse(t._matched_live(spec,fields,now))
+            obs['route']='LGW–BER';obs['route_confidence']='usual'
+            self.assertFalse(t._matched_live(spec,fields,now))
+            obs['route_confidence']='reported';obs['last_observed_at']=now-121
+            self.assertFalse(t._matched_live(spec,fields,now))
+            obs['last_observed_at']=now-3;fields['status']['value']='Arrived'
+            self.assertFalse(t._matched_live(spec,fields,now))
+
+    def test_gate_polling_near_departure_and_inflight(self):
+        spec=dict(self.s,destination='BER')
+        now=datetime(2026,12,2,17,45,tzinfo=timezone.utc).timestamp()
+        f={'dep_scheduled':{'value':'2026-12-02T18:00:00'},'arr_scheduled':{'value':'2026-12-02T20:55:00'}}
+        self.assertEqual(t._airport_window(f,now,spec),'departure')
+        self.assertEqual(t._poll_delay('flightbyte',spec,now,f),300)
+        self.assertEqual(t._poll_delay('flightbyte',spec,now+30*60,f),300)
+        self.assertEqual(t._airport_window(f,now+60*60,spec),'inflight')
+        self.assertEqual(t._poll_delay('airlabs',spec,now+60*60,f,'flight'),300)
+
+    def test_flightbyte_prefers_documented_phase(self):
+        p={'carrierCode':'BA','flightNumber':'123','date':self.day,'departure':{'airport':{'iata':'LGW'}},'arrival':{'airport':{'iata':'BTS'}},'status':{'label':'Scheduled','phase':'en_route'}}
+        f={};t._merge(f,t.parse_flightbyte(p,self.s),'flightbyte',100)
+        self.assertEqual(f['status']['value'],'Departed')

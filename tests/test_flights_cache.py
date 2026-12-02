@@ -58,3 +58,11 @@ class CacheTests(unittest.TestCase):
              'route':'RMF–WMI','route_confidence':'reported','last_observed_at':now-5},now+2)
         self.assertEqual(result['route'],'RMF–WMI')
         self.assertEqual(result['last_observed_at'],now)
+
+    def test_tracker_registrations_join_existing_bounded_worker(self):
+        try:
+            c.set_tracker_registrations(['G-UJEB','G-UJEB','INVALID SPACE'])
+            self.assertEqual(c._combined_registrations([{'registration':'G-TEST'},{'registration':'G-UJEB'}]),['G-UJEB','G-TEST'])
+            c.set_tracker_registrations([])
+            self.assertEqual(c._combined_registrations([{'registration':'G-TEST'}]),['G-TEST'])
+        finally:c.set_tracker_registrations([])
