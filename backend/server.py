@@ -21,7 +21,7 @@ import sys
 import time
 import traceback
 
-from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache
+from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile
 
 BASE = Path(__file__).resolve().parents[1]
 STATIC = BASE / 'frontend'
@@ -159,6 +159,8 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/patterns': return self.send_json(data.patterns(q))
         if path=='/api/compare': return self.send_json(data.compare(q))
         if path=='/api/aircraft': return self.send_json({'items':data.aircraft_search(q.get('q',''),int(q.get('limit','40')))})
+        if path=='/api/aircraft/profile': return self.send_json(aircraft_profile.profile(q.get('hex',''),q.get('registration','')))
+        if path=='/api/aircraft/identity': return self.send_json({'aircraft':aircraft_profile.identity(q.get('hex',''),q.get('registration',''))})
         if path.startswith('/api/aircraft/'):
             return self.send_json(data.aircraft_detail(path.split('/')[-1]))
         if path=='/api/database/tables': return self.send_json({'tables':data.list_tables()})
