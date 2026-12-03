@@ -124,7 +124,7 @@ class TestLiveDetails(unittest.TestCase):
         try:
             live_details._ROUTE_API_RETRY_AFTER=0
             live_details._TAR_ROUTE_CACHE.clear()
-            with patch.object(live_details,'build_opener',return_value=opener):
+            with patch.object(live_details,'build_opener',return_value=opener), patch.object(live_details,'_tar_route_endpoint',return_value='https://adsb.im/api/0/routeset'):
                 routes=live_details._batch_tar_routes(
                     [('40609C','BAW758')],{'40609C':{'lat':51.0,'lon':0.1}})
             self.assertEqual(routes['BAW758'],'LHR – EAP')
@@ -190,3 +190,10 @@ class TestLiveDetails(unittest.TestCase):
             self.assertEqual(live_details._receiver_position(),
                              (50.82514,0.24566))
             http.assert_not_called()
+
+    def test_tar_identity_uses_year_owner_description(self):
+        self.assertEqual(live_details.tar_identity({'year':'2024','ownOp':'Owner','desc':'BOEING 787-9'}),{'built':'2024','registered_owner':'Owner','aircraft_type_desc':'BOEING 787-9'})
+    def test_airline_from_tar_operator_database(self):
+        with patch.object(live_details,'_tar_db_roots',return_value=('http://localhost/db2',)), patch.object(live_details,'_shard',return_value={'AMX':{'n':'Aerovias De Mexico'}}):
+            self.assertEqual(live_details.tar_airline('AMX004')['airline'],'Aerovias De Mexico')
+            self.assertEqual(live_details.tar_airline('GABCD','G-ABCD'),{})

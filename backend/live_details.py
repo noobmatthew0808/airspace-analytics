@@ -275,7 +275,7 @@ def _tar_aircraft_db(hexes):
                     reg=value[0] if len(value)>0 else None
                     typ=value[1] if len(value)>1 else None
                     found[hexcode]={'registration':str(reg or ''),
-                                    'aircraft_type':str(typ or '')}
+                                    'aircraft_type':str(typ or ''),'aircraft_type_desc':str(value[3] or '') if len(value)>3 else ''}
                     break
                 next_prefix=hexcode[:index+1]
                 if index>=6 or next_prefix not in shard.get('children',[]):
@@ -283,6 +283,42 @@ def _tar_aircraft_db(hexes):
                 prefix=next_prefix
             if hexcode in found:break
     return found
+
+_ROUTE_ENDPOINTS=('https://adsb.im/api/0/routeset','https://api.adsb.lol/api/0/routeset')
+_route_config=(0, _ROUTE_ENDPOINTS[0])
+def _tar_route_endpoint():
+    """Read the local tar1090 config, not arbitrary user-supplied remote URLs."""
+    global _route_config
+    now=time.monotonic()
+    if _route_config[0]>now:return _route_config[1]
+    chosen=_ROUTE_ENDPOINTS[0]
+    for root in _tar_db_roots():
+        try:
+            url=root.rsplit('/',1)[0]+'/config.js'
+            with build_opener(ProxyHandler({}),NoRedirect()).open(Request(url),timeout=0.5) as stream:
+                config=stream.read(262145).decode('utf-8')
+            match=re.search(r'(?m)^\s*(?:let\s+|var\s+|const\s+)?routeApiUrl\s*=\s*["\']([^"\']+)["\']',config)
+            if match and match.group(1) in _ROUTE_ENDPOINTS:
+                chosen=match.group(1);break
+        except (OSError,ValueError,UnicodeError):continue
+    _route_config=(now+600,chosen)
+    return chosen
+
+def tar_identity(live,entry=None):
+    result=dict(entry or {})
+    for source,dest in [('r','registration'),('t','aircraft_type'),('desc','aircraft_type_desc'),('year','built'),('ownOp','registered_owner'),('serial','serial_number'),('msn','serial_number')]:
+        if live.get(source):result[dest]=str(live[source])
+    return result
+
+def tar_airline(callsign,registration='',category=''):
+    cs=str(callsign or '').replace(' ','').upper()
+    if str(category).startswith('C') or not re.match(r'^[A-Z]{3}[0-9]',cs) or cs==str(registration).replace('-','').upper():return {}
+    for root in _tar_db_roots():
+        operators=_shard(root,'operators',[1])
+        if not operators:continue
+        entry=operators.get(cs[:3])
+        if isinstance(entry,dict) and entry.get('n'):return {'airline':entry['n'],'operator_icao':cs[:3]}
+    return {}
 
 def _batch_tar_routes(items,current):
     """Optional, bounded use of tar1090's existing routeset format.
@@ -316,12 +352,12 @@ def _batch_tar_routes(items,current):
         # This is the same schema as tar1090's routeDoLookup, no credentials.
         # If internet is unavailable, simply keep the local cache / blanks.
         payload=json.dumps({'planes':missing}).encode('utf-8')
-        request=Request('https://api.adsb.lol/api/0/routeset',data=payload,
+        request=Request(_tar_route_endpoint(),data=payload,
                         headers={'Content-Type':'application/json',
                                  'User-Agent':'AirspaceAnalytics-Live/1'},
                         method='POST')
         opener=build_opener(ProxyHandler({}),NoRedirect())
-        with opener.open(request,timeout=1.8) as stream:
+        with opener.open(request,timeout=5) as stream:
             if int(stream.headers.get('Content-Length','0') or 0)>250_000:raise ValueError('Oversized route response')
             raw=stream.read(250_001)
         if len(raw)>250_000:raise ValueError('Oversized route response')
@@ -480,6 +516,9 @@ def details(query):
             plane['aircraft_type']=db_entry['aircraft_type']
         if live.get('r'):plane['registration']=str(live['r'])
         if live.get('t'):plane['aircraft_type']=str(live['t'])
+        for k,v in tar_identity(live,db_entry).items():
+            if v:plane[k]=v
+        plane.update(tar_airline(callsign,plane.get('registration',''),live.get('category','')))
         # Source is supplied by readsb, not by the flight-route resolver.
         source=_source_name(live.get('type'))
         if source:plane['source']=source

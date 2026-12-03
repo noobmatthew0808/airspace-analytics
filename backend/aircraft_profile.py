@@ -76,3 +76,14 @@ def profile(hexcode,registration=''):
     except (OSError,sqlite3.Error,data.DataError):
         status='unavailable'
     return {'aircraft':aircraft,'days':days,'history_status':status}
+
+
+def track(hexcode,start,end):
+    """Recorded receiver positions within an explicit time interval."""
+    if not HEX.fullmatch(hexcode):raise data.DataError('Invalid ICAO hex')
+    try:start,end=float(start),float(end)
+    except (ValueError,TypeError):raise data.DataError('Invalid time interval')
+    if not 0<=start<end or end-start>86401:raise data.DataError('Maximum replay interval is one day')
+    with closing(data.connection()) as db:
+        rows=db.execute('SELECT seen_at,lat,lon,altitude FROM all_sightings WHERE icao IN (?,?) AND seen_at>=? AND seen_at<=? AND lat IS NOT NULL AND lon IS NOT NULL ORDER BY seen_at',(hexcode.lower(),hexcode.upper(),start,end)).fetchall()
+    return {'timestamp':start,'trace':[[r['seen_at']-start,r['lat'],r['lon'],r['altitude']] for r in rows]}

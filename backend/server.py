@@ -159,6 +159,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/patterns': return self.send_json(data.patterns(q))
         if path=='/api/compare': return self.send_json(data.compare(q))
         if path=='/api/aircraft': return self.send_json({'items':data.aircraft_search(q.get('q',''),int(q.get('limit','40')))})
+        if path=='/api/aircraft/track': return self.send_json(aircraft_profile.track(q.get('hex',''),q.get('start',''),q.get('end','')))
         if path=='/api/aircraft/profile': return self.send_json(aircraft_profile.profile(q.get('hex',''),q.get('registration','')))
         if path=='/api/aircraft/identity': return self.send_json({'aircraft':aircraft_profile.identity(q.get('hex',''),q.get('registration',''))})
         if path.startswith('/api/aircraft/'):
