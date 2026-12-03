@@ -528,6 +528,9 @@ def details(query):
         if live.get('t'):plane['aircraft_type']=str(live['t'])
         for k,v in tar_identity(live,db_entry).items():
             if v:plane[k]=v
+        from . import airframe_metadata
+        for k,v in airframe_metadata.lookup(hexcode,plane.get('registration','').upper()).items():
+            if not plane.get(k):plane[k]=v
         plane.update(tar_airline(callsign,plane.get('registration',''),live.get('category','')))
         # Source is supplied by readsb, not by the flight-route resolver.
         source=_source_name(live.get('type'))

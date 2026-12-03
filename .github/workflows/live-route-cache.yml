@@ -2,7 +2,7 @@ name: Persistent live route regression
 on:
   push:
     branches: [main]
-    paths: ['backend/live_route_cache.py','backend/live_details.py','backend/server.py','tests/test_live_route_cache.py','backend/aircraft_profile.py','tests/test_aircraft_profile.py','.github/workflows/live-route-cache.yml']
+    paths: ['backend/live_route_cache.py','backend/live_details.py','backend/server.py','tests/test_live_route_cache.py','backend/aircraft_profile.py','backend/airframe_metadata.py','tests/test_airframe_metadata.py','tests/test_aircraft_profile.py','.github/workflows/live-route-cache.yml']
   workflow_dispatch:
 permissions:
   contents: read

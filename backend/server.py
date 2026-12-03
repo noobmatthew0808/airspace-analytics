@@ -432,6 +432,8 @@ def run():
     server=ThreadingHTTPServer((host,port),App)
     alerts.start()
     live_route_cache.start()
+    from . import airframe_metadata
+    airframe_metadata.start()
     flights_log.start_cache()
     flights_cache.start()
     acars.start()

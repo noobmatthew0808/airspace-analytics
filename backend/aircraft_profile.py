@@ -5,7 +5,7 @@ import re
 import sqlite3
 from pathlib import Path
 from functools import lru_cache
-from . import data
+from . import data, airframe_metadata
 
 METADATA = Path(__file__).resolve().parents[1]/'.airspace-state'/'aircraft-metadata.csv'
 HEX = re.compile(r'^[0-9a-fA-F]{6}$')
@@ -58,7 +58,7 @@ def identity(hexcode,registration=''):
     if REG.fullmatch(registration) and localreg and localreg!=registration:
         aircraft={}
     reg=registration if REG.fullmatch(registration) else localreg
-    for k,v in _extra(h,reg).items():
+    for k,v in {**airframe_metadata.lookup(h,reg),**_extra(h,reg)}.items():
         if not aircraft.get(k):aircraft[k]=v
     if reg and not aircraft.get('registration'):aircraft['registration']=reg
     return aircraft
