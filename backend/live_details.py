@@ -293,7 +293,6 @@ def _batch_tar_routes(items,current):
     """
     global _TAR_ROUTE_CACHE, _ROUTE_API_RETRY_AFTER
     now=time.monotonic()
-    if now<_ROUTE_API_RETRY_AFTER:return {}
     missing=[]
     results={}
     for hexcode,callsign in items:
@@ -312,7 +311,7 @@ def _batch_tar_routes(items,current):
         except (TypeError,ValueError):continue
         missing.append(request)
         if len(missing)>=40:break
-    if not missing or not _TAR_ROUTE_SLOT.acquire(blocking=False):return results
+    if not missing or now<_ROUTE_API_RETRY_AFTER or not _TAR_ROUTE_SLOT.acquire(blocking=False):return results
     try:
         # This is the same schema as tar1090's routeDoLookup, no credentials.
         # If internet is unavailable, simply keep the local cache / blanks.
@@ -333,7 +332,7 @@ def _batch_tar_routes(items,current):
         # send the same empty query every eight seconds.
         with _CACHE_LOCK:
             for item in missing:
-                _TAR_ROUTE_CACHE[item['callsign']]=(time.monotonic()+900,'')
+                _TAR_ROUTE_CACHE[item['callsign']]=(time.monotonic()+60,'')
         for entry in response:
             if not isinstance(entry,dict):continue
             cs=str(entry.get('callsign') or '').strip().upper()
@@ -348,7 +347,7 @@ def _batch_tar_routes(items,current):
             results[cs]=route
             with _CACHE_LOCK:
                 if len(_TAR_ROUTE_CACHE)>1000:_TAR_ROUTE_CACHE.clear()
-                _TAR_ROUTE_CACHE[cs]=(time.monotonic()+(21600 if route else 900),route)
+                _TAR_ROUTE_CACHE[cs]=(time.monotonic()+(21600 if route else 60),route)
     except (OSError,ValueError,TypeError):
         # Back off on internet loss; never retry on each eight-second refresh.
         _ROUTE_API_RETRY_AFTER=time.monotonic()+120
@@ -402,16 +401,16 @@ def _lookup_from_aerodrome(callsign):
         if known and known[0]>now:return known[1]
         if not _ROUTE_SLOT.acquire(blocking=False):return ''
         # Mark the attempt now so overlapping browsers don't repeat it.
-        _ROUTE_CACHE[callsign]=(now+1800,'')
+        _ROUTE_CACHE[callsign]=(now+120,'')
         if len(_ROUTE_CACHE)>600:
             _ROUTE_CACHE.clear()
-            _ROUTE_CACHE[callsign]=(now+1800,'')
+            _ROUTE_CACHE[callsign]=(now+120,'')
     try:
         url='http://127.0.0.1:8000/api/callsign/'+quote(callsign,safe='')+'/route'
         response=_json(url,timeout=1.5)
         result=_route(response.get('origin_icao'),response.get('dest_icao')) if response.get('found') else ''
         with _ROUTE_LOCK:
-            _ROUTE_CACHE[callsign]=(time.monotonic()+(21600 if result else 1800),result)
+            _ROUTE_CACHE[callsign]=(time.monotonic()+(21600 if result else 120),result)
         return result
     except (ValueError,TypeError,OSError,AttributeError):
         return ''
@@ -507,6 +506,7 @@ def details(query):
         if callsign and not plane.get('route') and re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9]{0,4}',callsign):
             plane['route']=_lookup_from_aerodrome(callsign)
             count+=1
+    live_route_cache.remember_live({(h,c):planes[h].get('route','') for h,c in items if c},feed)
     result={'aircraft':planes,
             'metadata_status':{
                 'receiver_aircraft':len(current),
