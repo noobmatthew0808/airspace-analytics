@@ -33,3 +33,14 @@ class ProfileTests(unittest.TestCase):
             with patch.object(p,'METADATA',path):
                 self.assertEqual(p._extra('400dae','G-EZAJ')['first_flight_date'],'2006-01-01')
                 self.assertEqual(p._extra('400dae','G-NEW'),{})
+
+    def test_track_returns_positions_in_requested_interval(self):
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'test.db'
+            with sqlite3.connect(path) as db:
+                db.execute('CREATE TABLE all_sightings(icao TEXT,seen_at REAL,lat REAL,lon REAL,altitude REAL)')
+                db.executemany('INSERT INTO all_sightings VALUES (?,?,?,?,?)',[('400dae',100,51,0,1000),('400dae',110,51.1,0,2000),('400dae',120,None,None,3000)])
+            def connect():
+                db=sqlite3.connect(path);db.row_factory=sqlite3.Row;return db
+            with patch.object(p.data,'connection',side_effect=connect):
+                self.assertEqual(p.track('400DAE',100,120)['trace'],[[0,51,0,1000],[10,51.1,0,2000]])

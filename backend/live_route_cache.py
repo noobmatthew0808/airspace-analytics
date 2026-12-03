@@ -7,7 +7,7 @@ import re
 import sqlite3
 import time
 
-from . import data, live_details
+from . import data, live_details, contact_tracks
 
 PATH = Path(__file__).resolve().parents[1] / '.airspace-state' / 'live-routes.sqlite3'
 TTL = 30 * 60  # after LAST reception, not after lookup
@@ -38,6 +38,7 @@ def initialize(path):
         if 'last_seen' not in {row[1] for row in db.execute('PRAGMA table_info(routes)')}:
             db.execute('ALTER TABLE routes ADD COLUMN last_seen REAL NOT NULL DEFAULT 0')
             db.execute('UPDATE routes SET last_seen=resolved')
+        contact_tracks.initialize(db)
         db.commit()
 
 def read(items, path=None, now=None, include_misses=False):
@@ -185,6 +186,12 @@ def _scan_loop():
             feed=live_details._readsb()
             current=observations(feed)
             touch(current)
+            try:
+                with closing(connect(PATH)) as db:
+                    contact_tracks.capture(db,feed)
+                    db.commit()
+            except (OSError,sqlite3.Error) as exc:
+                print('[contact tracks] '+str(exc)[:160],flush=True)
             with _snapshot_lock:
                 _current=current
                 _status.update(last_scan=time.time(),receiver_ok=live_details._valid_aircraft_snapshot(feed),error=None)

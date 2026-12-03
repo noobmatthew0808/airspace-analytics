@@ -320,6 +320,13 @@ def tar_airline(callsign,registration='',category=''):
         if isinstance(entry,dict) and entry.get('n'):return {'airline':entry['n'],'operator_icao':cs[:3]}
     return {}
 
+def normalize_route_callsign(callsign):
+    # Match tar1090's normalized_callsign exactly for ordinary flight numbers.
+    match=re.fullmatch(r'([A-Z]*)([0-9]*)([A-Z]*)',callsign)
+    if not match:return callsign
+    prefix,digits,suffix=match.groups()
+    return prefix+(digits.lstrip('0') or ('0' if digits else ''))+suffix
+
 def _batch_tar_routes(items,current):
     """Optional, bounded use of tar1090's existing routeset format.
 
@@ -331,21 +338,24 @@ def _batch_tar_routes(items,current):
     now=time.monotonic()
     missing=[]
     results={}
+    aliases={}
     for hexcode,callsign in items:
         if not re.fullmatch(r'[A-Z]{3}[0-9][A-Z0-9]{0,4}',callsign):continue
-        cached=_TAR_ROUTE_CACHE.get(callsign)
+        normalized=normalize_route_callsign(callsign)
+        aliases.setdefault(normalized,[]).append(callsign)
+        cached=_TAR_ROUTE_CACHE.get(normalized)
         if cached and cached[0]>now:
             if cached[1]:results[callsign]=cached[1]
             continue
         plane=current.get(hexcode,{})
-        request={'callsign':callsign}
+        request={'callsign':normalized}
         try:
             if plane.get('lat') is not None and plane.get('lon') is not None:
                 request.update(lat=float(plane['lat']),lng=float(plane['lon']))
             elif float(plane.get('messages',plane.get('messages_total',0)))<100:
                 continue
         except (TypeError,ValueError):continue
-        missing.append(request)
+        if not any(x['callsign']==normalized for x in missing):missing.append(request)
         if len(missing)>=40:break
     if not missing or now<_ROUTE_API_RETRY_AFTER or not _TAR_ROUTE_SLOT.acquire(blocking=False):return results
     try:
@@ -371,7 +381,7 @@ def _batch_tar_routes(items,current):
                 _TAR_ROUTE_CACHE[item['callsign']]=(time.monotonic()+60,'')
         for entry in response:
             if not isinstance(entry,dict):continue
-            cs=str(entry.get('callsign') or '').strip().upper()
+            cs=normalize_route_callsign(str(entry.get('callsign') or '').strip().upper())
             if cs not in {x['callsign'] for x in missing}:continue
             route=''
             ports=entry.get('_airports')
@@ -380,7 +390,7 @@ def _batch_tar_routes(items,current):
                 if isinstance(first,dict) and isinstance(last,dict):
                     route=_route(first.get('iata') or first.get('icao'),
                                  last.get('iata') or last.get('icao'))
-            results[cs]=route
+            for original in aliases.get(cs,[cs]):results[original]=route
             with _CACHE_LOCK:
                 if len(_TAR_ROUTE_CACHE)>1000:_TAR_ROUTE_CACHE.clear()
                 _TAR_ROUTE_CACHE[cs]=(time.monotonic()+(21600 if route else 60),route)

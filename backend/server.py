@@ -131,6 +131,9 @@ class App(BaseHTTPRequestHandler):
             return self.send_json({'version':VERSION,'timezone':'Europe/London',
                 'name':'Airspace Analytics','update_token_required':False})
         if path=='/api/live/terminal': return live_terminal.stream(self)
+        if path=='/api/live/tracks':
+            from . import contact_tracks
+            return self.send_json(contact_tracks.read(q))
         if path=='/api/live/routes/cached': return self.send_json(live_route_cache.cached(q))
         if path=='/api/live/details': return self.send_json(live_details.details(q))
         if path=='/api/alerts': return self.send_json(alerts.snapshot())

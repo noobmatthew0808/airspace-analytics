@@ -64,3 +64,15 @@ class TestLiveRouteCache(unittest.TestCase):
                 cache.resolve({a:({},time.time()),b:({},time.time())},path=path)
                 self.assertEqual(lookup.call_args.args[0],[b,a])
             cache._attempted.clear();cache._fallback_attempted.clear()
+
+    def test_contact_track_retains_full_duration(self):
+        from backend import contact_tracks
+        from contextlib import closing
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'routes.sqlite3';cache.initialize(path)
+            with closing(cache.connect(path)) as db:
+                for now in range(100,100+3600,5):
+                    contact_tracks.capture(db,{'now':now,'aircraft':[{'hex':'AA104E','lat':51,'lon':now/10000,'seen':0,'seen_pos':0,'alt_baro':32000}]},now)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM contact_points').fetchone()[0],720)
+                contact_tracks.capture(db,{'now':now+601,'aircraft':[{'hex':'AA104E','lat':51,'lon':0,'seen':0,'seen_pos':0}]},now+601)
+                self.assertEqual(db.execute('SELECT COUNT(*) FROM contact_points').fetchone()[0],1)

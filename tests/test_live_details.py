@@ -197,3 +197,19 @@ class TestLiveDetails(unittest.TestCase):
         with patch.object(live_details,'_tar_db_roots',return_value=('http://localhost/db2',)), patch.object(live_details,'_shard',return_value={'AMX':{'n':'Aerovias De Mexico'}}):
             self.assertEqual(live_details.tar_airline('AMX004')['airline'],'Aerovias De Mexico')
             self.assertEqual(live_details.tar_airline('GABCD','G-ABCD'),{})
+
+    def test_leading_zero_routes_match_tar1090(self):
+        import json
+        class Response:
+            headers={}
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,n):return json.dumps([{'callsign':'AMX4','_airports':[{'iata':'CDG'},{'iata':'MEX'}],'plausible':True}]).encode()
+        class Opener:
+            def open(self,request,timeout=5):
+                self.body=json.loads(request.data);return Response()
+        opener=Opener()
+        with patch.object(live_details,'_TAR_ROUTE_CACHE',{}),patch.object(live_details,'_ROUTE_API_RETRY_AFTER',0),patch.object(live_details,'_tar_route_endpoint',return_value='https://adsb.im/api/0/routeset'),patch.object(live_details,'build_opener',return_value=opener):
+            self.assertEqual(live_details._batch_tar_routes([('AA104E','AMX004')],{'AA104E':{'lat':51,'lon':0}}),{'AMX004':'CDG – MEX'})
+            self.assertEqual(opener.body['planes'][0]['callsign'],'AMX4')
+            self.assertEqual(live_details._batch_tar_routes([('AA104E','AMX004')],{}),{'AMX004':'CDG – MEX'})
