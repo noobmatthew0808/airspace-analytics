@@ -459,6 +459,9 @@ def details(query):
         # Optional enrichment must never make the real terminal fail.
         error='Local aircraft metadata unavailable'
 
+    # The background worker's persistent results supplement Aerodrome's existing routes.
+    from . import live_route_cache
+    persistent=live_route_cache.read(items)
     feed=_readsb()
     current={str(a.get('hex','')).upper().lstrip('~'):a for a in feed.get('aircraft',[])
              if isinstance(a,dict)}
@@ -487,7 +490,7 @@ def details(query):
                 plane['distance_km']=_km(lat,lon,float(plat),float(plon))
             except (KeyError,ValueError,TypeError):pass
         if callsign:
-            plane['route']=known_routes.get(callsign,'')
+            plane['route']=known_routes.get(callsign,'') or persistent.get((hexcode,callsign),'')
     # Batch lookup the same route source tar1090 uses, only for missing
     # aircraft routes; Aerodrome cached values still take precedence.
     unresolved=[(hexcode,cs) for hexcode,cs in items if cs and not planes[hexcode].get('route')]

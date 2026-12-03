@@ -21,7 +21,7 @@ import sys
 import time
 import traceback
 
-from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control
+from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache
 
 BASE = Path(__file__).resolve().parents[1]
 STATIC = BASE / 'frontend'
@@ -131,6 +131,7 @@ class App(BaseHTTPRequestHandler):
             return self.send_json({'version':VERSION,'timezone':'Europe/London',
                 'name':'Airspace Analytics','update_token_required':False})
         if path=='/api/live/terminal': return live_terminal.stream(self)
+        if path=='/api/live/routes/cached': return self.send_json(live_route_cache.cached(q))
         if path=='/api/live/details': return self.send_json(live_details.details(q))
         if path=='/api/alerts': return self.send_json(alerts.snapshot())
         if path.startswith(('/api/acars/','/api/tracker')) or path=='/api/monitoring/network':
@@ -424,6 +425,7 @@ def run():
     ThreadingHTTPServer.daemon_threads=True
     server=ThreadingHTTPServer((host,port),App)
     alerts.start()
+    live_route_cache.start()
     flights_log.start_cache()
     flights_cache.start()
     acars.start()
