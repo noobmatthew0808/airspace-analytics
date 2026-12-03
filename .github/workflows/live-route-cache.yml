@@ -1,0 +1,19 @@
+name: Persistent live route regression
+on:
+  push:
+    branches: [main]
+    paths: ['backend/live_route_cache.py','backend/live_details.py','backend/server.py','tests/test_live_route_cache.py','.github/workflows/live-route-cache.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python3 -m compileall -q backend tests
+      - run: python3 -m unittest tests.test_live_route_cache tests.test_live_details -v
+      - run: python3 -m unittest discover -s tests -t . -q
