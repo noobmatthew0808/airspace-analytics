@@ -28,9 +28,26 @@ def connect(path=None):
     db.execute('CREATE TABLE IF NOT EXISTS misses(hex TEXT,reg TEXT,retry_after REAL,PRIMARY KEY(hex,reg))')
     db.commit()
     return db
+DIRECT_KEY=STATE/'skylink-direct.key'
+def credentials():
+    # Separate filenames prevent sending a direct key to the RapidAPI proxy.
+    for mode,path,env in [('direct',DIRECT_KEY,'SKYLINK_API_KEY'),('rapidapi',KEY,'SKYLINK_RAPIDAPI_KEY')]:
+        try:token=path.read_text().strip() if path.is_file() else os.getenv(env,'').strip()
+        except OSError:continue
+        if token:return mode,token
+    return '', ''
 def key():
-    try:return KEY.read_text().strip() if KEY.is_file() else os.getenv('SKYLINK_RAPIDAPI_KEY','').strip()
-    except OSError:return ''
+    return credentials()[1]
+def lookup_request(h,mode,token):
+    headers={'User-Agent':'AirspaceAnalytics local reference cache'}
+    if mode=='direct':
+        base='https://data.skylinkapi.com/v3.1'
+        headers['x-api-key']=token
+    elif mode=='rapidapi':
+        base='https://skylink-api.p.rapidapi.com/v3'
+        headers.update({'x-rapidapi-key':token,'x-rapidapi-host':'skylink-api.p.rapidapi.com'})
+    else:raise ValueError('No SkyLink credentials')
+    return Request(base+'/aircraft/icao24/'+h+'?photos=true',headers=headers)
 def clean(value):
     if isinstance(value,(str,int)) and not isinstance(value,bool):
         v=str(value).strip()
@@ -101,7 +118,7 @@ def reserve(db,now):
     db.commit();return True
 def run_once():
     from . import live_details
-    token=key()
+    mode,token=credentials()
     if not token:return
     STATE.mkdir(parents=True,exist_ok=True)
     feed=live_details._readsb()
@@ -117,12 +134,15 @@ def run_once():
             if find(db,h,reg):continue
             if db.execute('SELECT 1 FROM misses WHERE hex=? AND reg=? AND retry_after>?',(h,reg,now)).fetchone():continue
             if not reserve(db,time.time()):break
-            request=Request('https://skylink-api.p.rapidapi.com/v3/aircraft/icao24/'+h+'?photos=true',headers={'x-rapidapi-key':token,'x-rapidapi-host':'skylink-api.p.rapidapi.com','User-Agent':'AirspaceAnalytics local reference cache'})
+            request=lookup_request(h,mode,token)
             try:
                 with urlopen(request,timeout=12) as response:
                     payload=json.loads(response.read(1048576))
             except HTTPError as e:
-                if e.code in (401,403,429):return
+                if e.code in (401,403,429):
+                    print('[skylink] API returned HTTP '+str(e.code)+'; pausing requests',flush=True)
+                    time.sleep(3600 if e.code==429 else 900)
+                    return
                 if e.code!=404:return
                 payload={'found':False}
             except (OSError,ValueError):return

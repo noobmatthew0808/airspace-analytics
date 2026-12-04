@@ -32,3 +32,12 @@ class SkyLinkCacheTests(unittest.TestCase):
             with closing(c.connect(Path(d)/'test.sqlite')) as db:
                 self.assertFalse(c.store(db,'400dae','G-EZAJ',{'found':False},100))
                 self.assertIsNone(c.find(db,'400dae','G-EZAJ'))
+
+    def test_direct_and_rapidapi_credentials_are_isolated(self):
+        direct=c.lookup_request('400dae','direct','direct-test')
+        self.assertEqual(direct.full_url,'https://data.skylinkapi.com/v3.1/aircraft/icao24/400dae?photos=true')
+        self.assertEqual(direct.get_header('X-api-key'),'direct-test')
+        self.assertIsNone(direct.get_header('X-rapidapi-key'))
+        rapid=c.lookup_request('400dae','rapidapi','rapid-test')
+        self.assertEqual(rapid.get_header('X-rapidapi-key'),'rapid-test')
+        self.assertIsNone(rapid.get_header('X-api-key'))
