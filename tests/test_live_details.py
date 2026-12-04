@@ -213,3 +213,41 @@ class TestLiveDetails(unittest.TestCase):
             self.assertEqual(live_details._batch_tar_routes([('AA104E','AMX004')],{'AA104E':{'lat':51,'lon':0}}),{'AMX004':'CDG – MEX'})
             self.assertEqual(opener.body['planes'][0]['callsign'],'AMX4')
             self.assertEqual(live_details._batch_tar_routes([('AA104E','AMX004')],{}),{'AMX004':'CDG – MEX'})
+
+
+    def test_missing_route_tries_alternate_provider_and_preserves_uncertainty(self):
+        import json
+        from unittest.mock import patch
+        requests=[]
+        class Response:
+            headers={}
+            def __init__(self,rows):self.rows=rows
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,n):return json.dumps(self.rows).encode()
+        class Opener:
+            def open(self,request,timeout=5):
+                requests.append((request.full_url,json.loads(request.data)))
+                row={'callsign':'EXS88X','_airports':[{'iata':'CGN'},{'iata':'LGW'}]}
+                if 'adsb.im' in request.full_url:return Response([{**row,'plausible':False}])
+                return Response([{**row,'plausible':True}])
+        with patch.object(live_details,'_TAR_ROUTE_CACHE',{}),patch.object(live_details,'_ROUTE_API_RETRY_AFTER',0),patch.object(live_details,'_tar_route_endpoint',return_value='https://adsb.im/api/0/routeset'),patch.object(live_details,'build_opener',return_value=Opener()):
+            result=live_details._batch_tar_routes([('40825F','EXS88X')],{'40825F':{'lat':50.981,'lon':0.302}})
+            self.assertEqual(result,{'EXS88X':'CGN – LGW'})
+            self.assertEqual(len(requests),2)
+            self.assertEqual(requests[1][1]['planes'][0]['callsign'],'EXS88X')
+            self.assertEqual(live_details._batch_tar_routes([('40825F','EXS88X')],{}),result)
+            self.assertEqual(len(requests),2)
+
+    def test_uncertain_route_matches_tar1090_display(self):
+        import json
+        from unittest.mock import patch
+        class Response:
+            headers={}
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def read(self,n):return json.dumps([{'callsign':'EXS88X','plausible':False,'_airports':[{'iata':'CGN'},{'iata':'LGW'}]}]).encode()
+        class Opener:
+            def open(self,request,timeout=5):return Response()
+        with patch.object(live_details,'_TAR_ROUTE_CACHE',{}),patch.object(live_details,'_ROUTE_API_RETRY_AFTER',0),patch.object(live_details,'_tar_route_endpoint',return_value='https://adsb.im/api/0/routeset'),patch.object(live_details,'build_opener',return_value=Opener()):
+            self.assertEqual(live_details._batch_tar_routes([('40825F','EXS88X')],{'40825F':{'lat':51,'lon':0}}),{'EXS88X':'?? CGN – LGW'})

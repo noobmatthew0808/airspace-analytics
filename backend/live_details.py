@@ -361,41 +361,56 @@ def _batch_tar_routes(items,current):
     try:
         # This is the same schema as tar1090's routeDoLookup, no credentials.
         # If internet is unavailable, simply keep the local cache / blanks.
-        payload=json.dumps({'planes':missing}).encode('utf-8')
-        request=Request(_tar_route_endpoint(),data=payload,
-                        headers={'Content-Type':'application/json',
-                                 'User-Agent':'AirspaceAnalytics-Live/1'},
-                        method='POST')
-        opener=build_opener(ProxyHandler({}),NoRedirect())
-        with opener.open(request,timeout=5) as stream:
-            if int(stream.headers.get('Content-Length','0') or 0)>250_000:raise ValueError('Oversized route response')
-            raw=stream.read(250_001)
-        if len(raw)>250_000:raise ValueError('Oversized route response')
-        response=json.loads(raw)
-        if not isinstance(response,list):return results
-        _ROUTE_API_RETRY_AFTER=0
-        # Treat omitted callsigns as short-term misses, so the site doesn't
-        # send the same empty query every eight seconds.
+        primary=_tar_route_endpoint()
+        endpoints=(primary,)+tuple(x for x in _ROUTE_ENDPOINTS if x!=primary)
+        pending={x['callsign']:x for x in missing}
+        uncertain={}
+        verified={}
+        responded=False
+        for endpoint in endpoints:
+            if not pending:break
+            payload=json.dumps({'planes':list(pending.values())}).encode('utf-8')
+            request=Request(endpoint,data=payload,
+                            headers={'Content-Type':'application/json','User-Agent':'AirspaceAnalytics-Live/1'},
+                            method='POST')
+            try:
+                opener=build_opener(ProxyHandler({}),NoRedirect())
+                with opener.open(request,timeout=5) as stream:
+                    if int(stream.headers.get('Content-Length','0') or 0)>250_000:raise ValueError('Oversized route response')
+                    raw=stream.read(250_001)
+                if len(raw)>250_000:raise ValueError('Oversized route response')
+                response=json.loads(raw)
+                if not isinstance(response,list):continue
+                responded=True
+            except (OSError,ValueError,TypeError):
+                continue
+            for entry in response:
+                if not isinstance(entry,dict):continue
+                cs=normalize_route_callsign(str(entry.get('callsign') or '').strip().upper())
+                if cs not in pending:continue
+                ports=entry.get('_airports')
+                if not isinstance(ports,list) or len(ports)<2:continue
+                first,last=ports[0],ports[-1]
+                if not isinstance(first,dict) or not isinstance(last,dict):continue
+                route=_route(first.get('iata') or first.get('icao'),last.get('iata') or last.get('icao'))
+                if not route:continue
+                if entry.get('plausible') is False:
+                    uncertain.setdefault(cs,'?? '+route)
+                else:
+                    verified[cs]=route
+                    pending.pop(cs,None)
+        _ROUTE_API_RETRY_AFTER=0 if responded else time.monotonic()+120
+        # Match tar1090's uncertainty marker. Never promote an uncertain route
+        # into the persistent verified cache (which only accepts IATA pairs).
         with _CACHE_LOCK:
             for item in missing:
-                _TAR_ROUTE_CACHE[item['callsign']]=(time.monotonic()+60,'')
-        for entry in response:
-            if not isinstance(entry,dict):continue
-            cs=normalize_route_callsign(str(entry.get('callsign') or '').strip().upper())
-            if cs not in {x['callsign'] for x in missing}:continue
-            route=''
-            ports=entry.get('_airports')
-            if entry.get('plausible') is not False and isinstance(ports,list) and len(ports)>=2:
-                first,last=ports[0],ports[-1]
-                if isinstance(first,dict) and isinstance(last,dict):
-                    route=_route(first.get('iata') or first.get('icao'),
-                                 last.get('iata') or last.get('icao'))
-            for original in aliases.get(cs,[cs]):results[original]=route
-            with _CACHE_LOCK:
+                cs=item['callsign']
+                route=verified.get(cs) or uncertain.get(cs,'')
                 if len(_TAR_ROUTE_CACHE)>1000:_TAR_ROUTE_CACHE.clear()
-                _TAR_ROUTE_CACHE[cs]=(time.monotonic()+(21600 if route else 60),route)
+                _TAR_ROUTE_CACHE[cs]=(time.monotonic()+(21600 if cs in verified else 30),route)
+                if route:
+                    for original in aliases.get(cs,[cs]):results[original]=route
     except (OSError,ValueError,TypeError):
-        # Back off on internet loss; never retry on each eight-second refresh.
         _ROUTE_API_RETRY_AFTER=time.monotonic()+120
     finally:
         _TAR_ROUTE_SLOT.release()
