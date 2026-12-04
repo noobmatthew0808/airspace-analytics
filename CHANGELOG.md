@@ -1,3 +1,7 @@
+# v1.10.68 — Read-only server temperature monitoring
+
+- Add Settings server status with CPU package temperature, interval CPU usage, RAM, current power profile and exposed fan RPM; local 24-hour temperature history, sampled once per minute, and 1-hour/24-hour charts. No fan, power, network or feeder changes. Missing hardware data remains unavailable.
+
 # v1.10.67 — Local aircraft reference sources
 
 - Import tar1090's full CSV registry in a separate local SQLite index; add bounded ADSBdb receiver-driven aircraft and route requests, with private raw retention and stale route handling. Existing SkyLink, OpenSky, live receiver and verified routes retain precedence. No new live data feed or Aerodrome changes.

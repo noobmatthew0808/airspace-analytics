@@ -21,7 +21,7 @@ import sys
 import time
 import traceback
 
-from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile
+from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile, system_status
 
 BASE = Path(__file__).resolve().parents[1]
 STATIC = BASE / 'frontend'
@@ -137,7 +137,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/live/routes/cached': return self.send_json(live_route_cache.cached(q))
         if path=='/api/live/details': return self.send_json(live_details.details(q))
         if path=='/api/alerts': return self.send_json(alerts.snapshot())
-        if path.startswith(('/api/acars/','/api/tracker')) or path=='/api/monitoring/network':
+        if path.startswith(('/api/acars/','/api/tracker')) or path in ('/api/monitoring/network','/api/monitoring/system'):
             try:
                 remote=ipaddress.ip_address(self.client_address[0])
                 ranges=('127.0.0.0/8','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10','::1/128','fc00::/7')
@@ -145,6 +145,7 @@ class App(BaseHTTPRequestHandler):
                     return self.send_json({'error':'ACARS is only available on your trusted network'},403)
             except ValueError:
                 return self.send_json({'error':'Invalid client address'},403)
+        if path=='/api/monitoring/system': return self.send_json(system_status.snapshot())
         if path=='/api/monitoring/network': return self.send_json({**network_status.snapshot(),'control':wifi_control.snapshot()})
         if path=='/api/tracker': return self.send_json(tracker.snapshot())
         if path=='/api/tracker/settings': return self.send_json(tracker.settings())
@@ -460,6 +461,7 @@ def run():
     acars.start()
     tracker.start()
     network_status.start()
+    system_status.start()
     print(f'Airspace Analytics v{VERSION} on http://{host}:{port}; Aerodrome DB {data.db_path()}',flush=True)
     try: server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt: pass
