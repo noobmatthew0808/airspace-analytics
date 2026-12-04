@@ -164,6 +164,9 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/aircraft': return self.send_json({'items':data.aircraft_search(q.get('q',''),int(q.get('limit','40')))})
         if path=='/api/aircraft/track': return self.send_json(aircraft_profile.track(q.get('hex',''),q.get('start',''),q.get('end','')))
         if path=='/api/aircraft/profile': return self.send_json(aircraft_profile.profile(q.get('hex',''),q.get('registration','')))
+        if path=='/api/aircraft/reference/status':
+            from . import reference_sources
+            return self.send_json(reference_sources.status())
         if path=='/api/aircraft/skylink/status':
             from . import skylink_cache
             return self.send_json(skylink_cache.status())
@@ -450,6 +453,8 @@ def run():
     airframe_metadata.start()
     from . import skylink_cache
     skylink_cache.start()
+    from . import reference_sources
+    reference_sources.start()
     flights_log.start_cache()
     flights_cache.start()
     acars.start()

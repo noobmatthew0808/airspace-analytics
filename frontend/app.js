@@ -1,3 +1,4 @@
+import {mountReferenceSources} from './reference-sources-ui.js';
 import {mountSkyLinkSettings} from './skylink-ui.js';
 import {renderAlertsPage,mountSettingsProviders} from './alerts-ui.js';
 import {stopAcarsPage,mountAcarsSettings} from './acars-ui.js';
@@ -1556,7 +1557,7 @@ async function refreshHealthchecks(force=false){
 async function renderSettings(){const rid=++renderId;
  $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+
  `<div class="panel"><div id="sharedSettingsFeedback" role="status" class="muted tiny">${sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):''}</div>
- <div class="settings-group api-settings-group"><div><h3>APIs</h3><p>Aircraft identity, positions, flight status and datalink messages</p></div><div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div></div>
+ <div class="settings-group api-settings-group"><div><h3>APIs</h3><p>Aircraft identity, positions, flight status and datalink messages</p></div><div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsReferenceSources"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div></div>
  ${settingsRow('Launcher links','',`<details class="foldout" id="launcherEditor" ${launcherEditorExpanded?'open':''}><summary>Manage launcher links</summary>${settingsLinks()}</details>`)}
  ${settingsRow('Excluded days from averages','',averageExclusionSettings())}
  ${settingsRow('GitHub updates','',updateBox())}
@@ -1564,7 +1565,7 @@ async function renderSettings(){const rid=++renderId;
   ${settingsRow('Aerodrome database','',`<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">${loading()}</a>`)}
  </div>`;
  refreshNetworkStatus($('#networkCurrent'));
- mountSettingsProviders($('#settingsAdsbProviders'));mountSkyLinkSettings($('#settingsSkyLink'));mountAcarsSettings($('#settingsAcarsProviders'));mountTrackerSettings($('#settingsTrackerProviders'));
+ mountSettingsProviders($('#settingsAdsbProviders'));mountSkyLinkSettings($('#settingsSkyLink'));mountReferenceSources($('#settingsReferenceSources'));mountAcarsSettings($('#settingsAcarsProviders'));mountTrackerSettings($('#settingsTrackerProviders'));
  $('#launcherEditor').ontoggle=()=>{launcherEditorExpanded=$('#launcherEditor').open};
  bindExclusionPanel();
  $('#healthchecksFold').addEventListener('toggle',()=>{if($('#healthchecksFold').open)refreshHealthchecks()});
