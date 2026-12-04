@@ -117,7 +117,13 @@ def cached(query):
             status=dict(_status)
         if query.get('active')=='1' and not items:items=active
     rows=read(items)
-    result={'aircraft':{h:{'callsign':c,'route':r} for (h,c),r in rows.items()}}
+    from . import reference_sources
+    display=dict(rows)
+    for h,c in items:
+        if (h,c) not in display:
+            candidate=reference_sources.route(c)
+            if candidate:display[(h,c)]=candidate
+    result={'aircraft':{h:{'callsign':c,'route':r} for (h,c),r in display.items()}}
     if query.get('status')=='1':
         known=read(active)
         total=0

@@ -549,6 +549,9 @@ def details(query):
         from . import skylink_cache
         for k,v in skylink_cache.lookup(hexcode,plane.get('registration','').upper()).items():
             if k!='skylink_photos' and not plane.get(k):plane[k]=v
+        from . import reference_sources
+        for k,v in reference_sources.enrich(hexcode,plane.get('registration','').upper()).items():
+            if not plane.get(k):plane[k]=v
         plane.update(tar_airline(callsign,plane.get('registration',''),live.get('category','')))
         # Source is supplied by readsb, not by the flight-route resolver.
         source=_source_name(live.get('type'))
@@ -577,6 +580,11 @@ def details(query):
             plane['route']=_lookup_from_aerodrome(callsign)
             count+=1
     live_route_cache.remember_live({(h,c):planes[h].get('route','') for h,c in items if c},feed)
+    # Static ADSBdb routes are last-resort display only, never verified cache entries.
+    from . import reference_sources
+    for h,c in items:
+        if c and not planes[h].get('route'):
+            planes[h]['route']=reference_sources.route(c)
     result={'aircraft':planes,
             'metadata_status':{
                 'receiver_aircraft':len(current),

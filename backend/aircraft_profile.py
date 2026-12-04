@@ -62,6 +62,9 @@ def identity(hexcode,registration=''):
         if not aircraft.get(k):aircraft[k]=v
     for k,v in skylink_cache.lookup(h,reg).items():
         if not aircraft.get(k):aircraft[k]=v
+    from . import reference_sources
+    for k,v in reference_sources.enrich(h,reg).items():
+        if not aircraft.get(k):aircraft[k]=v
     if reg and not aircraft.get('registration'):aircraft['registration']=reg
     return aircraft
 

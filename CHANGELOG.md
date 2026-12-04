@@ -1,3 +1,7 @@
+# v1.10.67 — Local aircraft reference sources
+
+- Import tar1090's full CSV registry in a separate local SQLite index; add bounded ADSBdb receiver-driven aircraft and route requests, with private raw retention and stale route handling. Existing SkyLink, OpenSky, live receiver and verified routes retain precedence. No new live data feed or Aerodrome changes.
+
 # v1.10.66 — Flight Tracker live status and departure gates
 
 - Include currently tracked registrations in the existing shared live aircraft cache. Match fresh airborne data by registration, flight time window and compatible callsign or corroborated route; display the observed callsign and preserve confirmed operational status. Do not fabricate take-off time or ETA. Pass matched live callsign to ACARS. Consume FlightByte documented status phase and AirLabs single-flight timing/status fields. Poll closer to departure within existing quotas, include Berlin timezone fallback, and clearly report missing departure gates in provider diagnostics. No ACARS adapter changes.
