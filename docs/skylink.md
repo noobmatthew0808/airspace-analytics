@@ -1,0 +1,3 @@
+# Optional SkyLink
+
+Use only with a personal free subscription whose terms permit caching. Never build a substantially replicating permanent database. Source: https://skylinkapi.com/terms/ and https://skylinkapi.com/docs/v31/aircraft-lookup-integration/. Registry cache expires after 24 h; max 30 requests/day, 900/calendar month, at least 1.1 s between requests. No API requests without a key in .airspace-state/skylink.key (chmod 600) or SKYLINK_RAPIDAPI_KEY environment variable. Use RapidAPI spending caps; other clients' usage is not counted locally. No route queries, no photos, no live location uploads. Delete key to disable. Existing OpenSky and receiver data are independent. Only missing profile fields are filled.

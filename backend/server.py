@@ -434,6 +434,8 @@ def run():
     live_route_cache.start()
     from . import airframe_metadata
     airframe_metadata.start()
+    from . import skylink_cache
+    skylink_cache.start()
     flights_log.start_cache()
     flights_cache.start()
     acars.start()
