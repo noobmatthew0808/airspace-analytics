@@ -164,6 +164,9 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/aircraft': return self.send_json({'items':data.aircraft_search(q.get('q',''),int(q.get('limit','40')))})
         if path=='/api/aircraft/track': return self.send_json(aircraft_profile.track(q.get('hex',''),q.get('start',''),q.get('end','')))
         if path=='/api/aircraft/profile': return self.send_json(aircraft_profile.profile(q.get('hex',''),q.get('registration','')))
+        if path=='/api/aircraft/skylink/status':
+            from . import skylink_cache
+            return self.send_json(skylink_cache.status())
         if path=='/api/aircraft/identity': return self.send_json({'aircraft':aircraft_profile.identity(q.get('hex',''),q.get('registration',''))})
         if path.startswith('/api/aircraft/'):
             return self.send_json(data.aircraft_detail(path.split('/')[-1]))

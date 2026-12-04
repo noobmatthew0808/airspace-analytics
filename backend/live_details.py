@@ -531,6 +531,9 @@ def details(query):
         from . import airframe_metadata
         for k,v in airframe_metadata.lookup(hexcode,plane.get('registration','').upper()).items():
             if not plane.get(k):plane[k]=v
+        from . import skylink_cache
+        for k,v in skylink_cache.lookup(hexcode,plane.get('registration','').upper()).items():
+            if k!='skylink_photos' and not plane.get(k):plane[k]=v
         plane.update(tar_airline(callsign,plane.get('registration',''),live.get('category','')))
         # Source is supplied by readsb, not by the flight-route resolver.
         source=_source_name(live.get('type'))

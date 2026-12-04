@@ -1,4 +1,4 @@
-"""Opt-in SkyLink reference data cache; no route or live-position queries."""
+"""Private permanent SkyLink registry; user reports provider permission for personal storage."""
 import json
 import os
 import re
@@ -14,7 +14,7 @@ from urllib.error import HTTPError
 STATE=Path(__file__).resolve().parents[1]/'.airspace-state'
 DB=STATE/'skylink-cache.sqlite3'
 KEY=STATE/'skylink.key'
-TTL=86400
+MISS_TTL=7*86400
 MONTH_LIMIT=900
 DAY_LIMIT=30
 HEX=re.compile(r'^[a-f0-9]{6}$')
@@ -24,6 +24,9 @@ def connect(path=None):
     db=sqlite3.connect(DB if path is None else path,timeout=1)
     db.execute('CREATE TABLE IF NOT EXISTS identity(hex TEXT PRIMARY KEY,reg TEXT,payload TEXT,expires REAL)')
     db.execute('CREATE TABLE IF NOT EXISTS usage(day TEXT PRIMARY KEY,n INTEGER)')
+    db.execute('CREATE TABLE IF NOT EXISTS registry(hex TEXT,reg TEXT,raw_json TEXT NOT NULL,fields TEXT NOT NULL,fetched REAL NOT NULL,PRIMARY KEY(hex,reg))')
+    db.execute('CREATE TABLE IF NOT EXISTS misses(hex TEXT,reg TEXT,retry_after REAL,PRIMARY KEY(hex,reg))')
+    db.commit()
     return db
 def key():
     try:return KEY.read_text().strip() if KEY.is_file() else os.getenv('SKYLINK_RAPIDAPI_KEY','').strip()
@@ -43,17 +46,50 @@ def parse(payload,hexcode,registration=''):
     for dest,keys in {'aircraft_type':('icao_type','type_code'),'aircraft_type_desc':('type_name','manufacturer_and_model'),'manufacturer':('manufacturer',),'operator':('owner_operator',),'operator_icao':('airline_code',),'serial_number':('serial_number',),'built':('year_built',),'country':('country',)}.items():
         v=next((clean(a.get(k)) for k in keys if clean(a.get(k))), '')
         if v:result[dest]=v
+    photos=[]
+    for item in a.get('photos') or []:
+        if not isinstance(item,dict):continue
+        image=item.get('image') or item.get('url')
+        link=item.get('link') or image
+        credit=clean(item.get('photographer'))
+        if isinstance(image,str) and image.startswith('https://') and isinstance(link,str) and link.startswith('https://') and credit:
+            photos.append({'image':image,'link':link,'photographer':credit})
+    if photos:result['skylink_photos']=photos
+    if isinstance(a.get('is_military'),bool):result['is_military']=a['is_military']
+    if isinstance(a.get('is_private_operator'),bool):result['is_private_operator']=a['is_private_operator']
     return result
 def lookup(hexcode,registration='',path=None,now=None):
     path=DB if path is None else path
-    now=time.time() if now is None else now
-    if not path.is_file() or not key():return {}
+    if not path.is_file():return {}
     try:
         with closing(connect(path)) as db:
-            row=db.execute('SELECT reg,payload FROM identity WHERE hex=? AND expires>?',(hexcode.lower(),now)).fetchone()
+            row=find(db,hexcode.lower(),registration.upper())
+            if row:return json.loads(row[0])
+            # Preserve any successful old-format data. New full requests supersede it.
+            row=db.execute('SELECT reg,payload FROM identity WHERE hex=?',(hexcode.lower(),)).fetchone()
             if row and (not registration or registration.upper()==row[0]):return json.loads(row[1])
     except (OSError,sqlite3.Error,ValueError):pass
     return {}
+def find(db,h,reg):
+    if reg:return db.execute('SELECT fields FROM registry WHERE hex=? AND reg=?',(h,reg)).fetchone()
+    return db.execute('SELECT fields FROM registry WHERE hex=? ORDER BY fetched DESC LIMIT 1',(h,)).fetchone()
+def store(db,h,reg,payload,now):
+    fields=parse(payload,h,reg)
+    if not fields:return False
+    db.execute('INSERT INTO registry VALUES (?,?,?,?,?) ON CONFLICT(hex,reg) DO NOTHING',(h,fields['registration'],json.dumps(payload,ensure_ascii=False),json.dumps(fields,ensure_ascii=False),now))
+    db.commit()
+    return True
+def status():
+    now=datetime.now(timezone.utc).strftime('%Y-%m-%d')
+    result={'enabled':bool(key()),'stored_aircraft':0,'requests_today':0,'requests_this_month':0,'monthly_limit':MONTH_LIMIT,'daily_limit':DAY_LIMIT}
+    if not DB.is_file():return result
+    try:
+        with closing(connect()) as db:
+            result['stored_aircraft']=db.execute('SELECT COUNT(*) FROM registry').fetchone()[0]
+            result['requests_today']=db.execute('SELECT COALESCE(SUM(n),0) FROM usage WHERE day=?',(now,)).fetchone()[0]
+            result['requests_this_month']=db.execute('SELECT COALESCE(SUM(n),0) FROM usage WHERE day LIKE ?',(now[:7]+'%',)).fetchone()[0]
+    except (OSError,sqlite3.Error):pass
+    return result
 def reserve(db,now):
     day=datetime.fromtimestamp(now,timezone.utc).strftime('%Y-%m-%d')
     db.execute('BEGIN IMMEDIATE')
@@ -64,36 +100,36 @@ def reserve(db,now):
     db.execute('INSERT INTO usage VALUES (?,1) ON CONFLICT(day) DO UPDATE SET n=n+1',(day,))
     db.commit();return True
 def run_once():
-    from . import live_details, airframe_metadata
+    from . import live_details
     token=key()
     if not token:return
     STATE.mkdir(parents=True,exist_ok=True)
     feed=live_details._readsb()
     now=time.time()
     with closing(connect()) as db:
-        db.execute('DELETE FROM identity WHERE expires<=?',(now,));db.commit()
+        db.execute('DELETE FROM misses WHERE retry_after<=?',(now,));db.commit()
         for a in feed.get('aircraft',[]):
             h=str(a.get('hex','')).lower();reg=str(a.get('r','')).strip().upper()
             if not HEX.fullmatch(h):continue
             try:
                 if not 0<=float(a.get('seen',999))<=30:continue
             except (ValueError,TypeError):continue
-            # Do not spend quota where the independent local registry is sufficient.
-            local=airframe_metadata.lookup(h,reg)
-            if (a.get('year') or local.get('built') or local.get('first_flight_date')) and local.get('serial_number') and (a.get('ownOp') or local.get('operator')):continue
-            row=db.execute('SELECT reg FROM identity WHERE hex=? AND expires>?',(h,now)).fetchone()
-            if row and (not reg or not row[0] or row[0]==reg):continue
+            if find(db,h,reg):continue
+            if db.execute('SELECT 1 FROM misses WHERE hex=? AND reg=? AND retry_after>?',(h,reg,now)).fetchone():continue
             if not reserve(db,time.time()):break
-            request=Request('https://skylink-api.p.rapidapi.com/v3/aircraft/icao24/'+h+'?photos=false',headers={'x-rapidapi-key':token,'x-rapidapi-host':'skylink-api.p.rapidapi.com','User-Agent':'AirspaceAnalytics local reference cache'})
+            request=Request('https://skylink-api.p.rapidapi.com/v3/aircraft/icao24/'+h+'?photos=true',headers={'x-rapidapi-key':token,'x-rapidapi-host':'skylink-api.p.rapidapi.com','User-Agent':'AirspaceAnalytics local reference cache'})
             try:
                 with urlopen(request,timeout=12) as response:
-                    result=parse(json.loads(response.read(262144)),h,reg)
+                    payload=json.loads(response.read(1048576))
             except HTTPError as e:
                 if e.code in (401,403,429):return
-                result={}
+                if e.code!=404:return
+                payload={'found':False}
             except (OSError,ValueError):return
-            db.execute('INSERT OR REPLACE INTO identity VALUES (?,?,?,?)',(h,result.get('registration',reg),json.dumps(result),time.time()+TTL))
-            db.commit()
+            if not store(db,h,reg,payload,time.time()):
+                # Failed lookups are not permanent: the upstream registry can improve.
+                db.execute('INSERT OR REPLACE INTO misses VALUES (?,?,?)',(h,reg,time.time()+MISS_TTL))
+                db.commit()
             time.sleep(1.1)
 def _loop():
     while True:
