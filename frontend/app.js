@@ -605,6 +605,50 @@ async function refreshNetworkStatus(target){
  finally{clearTimeout(timeout);if(target.isConnected)setTimeout(()=>refreshNetworkStatus(target),10000)}
 }
 
+
+function systemStatusMarkup(){
+ return '<section class="settings-network-section"><h2>Server Status</h2><div class="network-panel" id="systemPanel"><div id="systemCurrent" aria-live="polite">Checking server…</div><div class="network-heading"><strong>CPU temperature history</strong><select id="systemRange" aria-label="Temperature history range"><option value="3600">1 hour</option><option value="86400">24 hours</option></select></div><div id="systemGraph">Waiting for readings…</div><small>1-minute samples · Local server history · Gaps are not interpolated.</small></div></section>';
+}
+function systemTemperatureLabel(t){return t==null?'Unavailable':t>=85?'Hot':t>=70?'Warm':'Normal'}
+function systemTemperatureGraph(rows,seconds){
+ const end=Math.floor(Date.now()/1000),start=end-seconds;
+ const data=rows.filter(r=>Number.isFinite(r.temperature_c)&&Number.isFinite(r.at)&&r.at>=start&&r.at<=end).sort((a,b)=>a.at-b.at);
+ if(!data.length)return '<p class="muted tiny">No temperature history recorded yet.</p>';
+ const low=Math.min(30,Math.floor(Math.min(...data.map(r=>r.temperature_c))/10)*10),high=Math.max(90,Math.ceil(Math.max(...data.map(r=>r.temperature_c))/10)*10);
+ const x=t=>36+ (t-start)/seconds*284,y=t=>105-(t-low)/(high-low)*89;
+ let d='',last=null;
+ for(const r of data){d+=(last!=null&&r.at-last<=150?' L':' M')+x(r.at).toFixed(1)+' '+y(r.temperature_c).toFixed(1);last=r.at}
+ const grid=[low,(low+high)/2,high].map(t=>'<line x1="36" x2="320" y1="'+y(t)+'" y2="'+y(t)+'" stroke="currentColor" opacity=".13"/><text x="31" y="'+(y(t)+3)+'" text-anchor="end" font-size="10" fill="currentColor">'+Math.round(t)+'°</text>').join('');
+ const latest=data[data.length-1];
+ return '<svg viewBox="0 0 330 130" width="100%" role="img" aria-label="CPU temperature history, latest '+latest.temperature_c.toFixed(1)+' degrees Celsius" style="max-height:220px">'+grid+'<path d="'+d+'" fill="none" stroke="#2bbd96" stroke-width="1.8" stroke-linejoin="round"/><circle cx="'+x(latest.at).toFixed(1)+'" cy="'+y(latest.temperature_c).toFixed(1)+'" r="2.5" fill="#2bbd96"/><text x="36" y="123" font-size="10" fill="currentColor">'+(seconds===3600?'1h ago':'24h ago')+'</text><text x="320" y="123" text-anchor="end" font-size="10" fill="currentColor">Now</text></svg><small>Min '+Math.min(...data.map(r=>r.temperature_c)).toFixed(1)+'°C · Max '+Math.max(...data.map(r=>r.temperature_c)).toFixed(1)+'°C</small>';
+}
+function mountSystemStatus(panel){
+ if(!panel)return;
+ const target=panel.querySelector('#systemCurrent'),graph=panel.querySelector('#systemGraph'),range=panel.querySelector('#systemRange');
+ let history=[];
+ const draw=()=>{graph.innerHTML=systemTemperatureGraph(history,+range.value)};
+ range.onchange=draw;
+ async function refresh(){
+  if(!panel.isConnected)return;
+  if(document.hidden){setTimeout(refresh,10000);return}
+  const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),5000);
+  try{
+   const response=await fetch('/api/monitoring/system',{signal:controller.signal,cache:'no-store'});
+   if(!response.ok)throw Error('System status unavailable');
+   const d=await response.json(),r=d.current;
+   if(!panel.isConnected)return;
+   history=Array.isArray(d.history)?d.history:[];draw();
+   if(d.stale||!r){target.textContent='Waiting for a fresh server reading…';return}
+   const t=r.temperature_c,label=systemTemperatureLabel(t),mem=r.memory;
+   const profile=({'balanced':'Balanced','performance':'Performance','power-saver':'Power Saver'})[r.power_profile]||'Unavailable';
+   const items=[['CPU temperature',t==null?'Unavailable':t.toFixed(1)+'°C'],['CPU usage',r.cpu_percent==null?'Measuring…':r.cpu_percent.toFixed(1)+'%'],['RAM usage',mem?mem.percent.toFixed(1)+'% · '+(mem.used_bytes/1073741824).toFixed(1)+' / '+(mem.total_bytes/1073741824).toFixed(1)+' GiB':'Unavailable'],['Power profile',profile],['Fan speed',r.fan_rpm?.length?r.fan_rpm.map(v=>v+' RPM').join(' / '):'Unavailable']];
+   target.innerHTML='<div class="network-heading"><strong>Live readings</strong><span class="chip '+(t==null?'':t>=85?'red':t>=70?'warn':'aqua')+'">'+esc(label)+'</span></div><dl class="network-grid">'+items.map(([key,value])=>'<div><dt>'+esc(key)+'</dt><dd>'+esc(value)+'</dd></div>').join('')+'</dl><small>Last checked '+esc(when(r.at,{second:'2-digit'}))+'</small>';
+  }catch{if(panel.isConnected){target.textContent='Server status unavailable.';graph.innerHTML='<p class="muted tiny">Could not refresh history.</p>'}}
+  finally{clearTimeout(timeout);if(panel.isConnected)setTimeout(refresh,10000)}
+ }
+ refresh();
+}
+
 async function renderHome(){
  const configured=getLinks();
  $('#page').innerHTML=`<div class="launcher-screen"><header class="launcher-header"><div class="launcher-brand"><span class="launcher-brand-icon">${icon('radar',23)}</span><div><h1>Airspace</h1><span>Your receiver tools</span></div></div><a class="launcher-settings" href="/analytics#settings" title="Manage links" aria-label="Settings">${icon('settings',19)}</a></header>
@@ -1555,7 +1599,7 @@ async function refreshHealthchecks(force=false){
 }
 
 async function renderSettings(){const rid=++renderId;
- $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+
+ $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+systemStatusMarkup()+
  `<div class="panel"><div id="sharedSettingsFeedback" role="status" class="muted tiny">${sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):''}</div>
  <div class="settings-group api-settings-group"><div><h3>APIs</h3><p>Aircraft identity, positions, flight status and datalink messages</p></div><div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsReferenceSources"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div></div>
  ${settingsRow('Launcher links','',`<details class="foldout" id="launcherEditor" ${launcherEditorExpanded?'open':''}><summary>Manage launcher links</summary>${settingsLinks()}</details>`)}
@@ -1565,6 +1609,7 @@ async function renderSettings(){const rid=++renderId;
   ${settingsRow('Aerodrome database','',`<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">${loading()}</a>`)}
  </div>`;
  refreshNetworkStatus($('#networkCurrent'));
+ mountSystemStatus($('#systemPanel'));
  mountSettingsProviders($('#settingsAdsbProviders'));mountSkyLinkSettings($('#settingsSkyLink'));mountReferenceSources($('#settingsReferenceSources'));mountAcarsSettings($('#settingsAcarsProviders'));mountTrackerSettings($('#settingsTrackerProviders'));
  $('#launcherEditor').ontoggle=()=>{launcherEditorExpanded=$('#launcherEditor').open};
  bindExclusionPanel();
