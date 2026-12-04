@@ -213,7 +213,7 @@ class App(BaseHTTPRequestHandler):
 
     def alerts_post(self, path):
         """Same-origin, trusted-LAN-only control plane for personal alert rules."""
-        if path not in ('/api/preferences','/api/alerts/rule','/api/alerts/delete','/api/alerts/ntfy','/api/alerts/test','/api/alerts/receiver','/api/alerts/receiver/check','/api/alerts/flyitaly','/api/alerts/flyitaly/check','/api/alerts/adsblol','/api/alerts/adsblol/check','/api/alerts/adsbfi/check','/api/alerts/avioadsb','/api/alerts/avioadsb/check','/api/alerts/adsbiq','/api/alerts/adsbiq/check','/api/alerts/opensky','/api/alerts/opensky/check','/api/alerts/planetrack','/api/alerts/planetrack/check','/api/alerts/mapflights','/api/alerts/mapflights/check','/api/alerts/flyoverhead','/api/alerts/flyoverhead/check','/api/alerts/airplaneslive/check','/api/alerts/adsbhub/check','/api/acars/search','/api/acars/track','/api/acars/key','/api/acars/check','/api/acars/stop','/api/tracker/action','/api/tracker/key'):
+        if path not in ('/api/preferences','/api/alerts/rule','/api/alerts/delete','/api/alerts/ntfy','/api/alerts/test','/api/alerts/receiver','/api/alerts/receiver/check','/api/alerts/flyitaly','/api/alerts/flyitaly/check','/api/alerts/adsblol','/api/alerts/adsblol/check','/api/alerts/adsbfi/check','/api/alerts/avioadsb','/api/alerts/avioadsb/check','/api/alerts/adsbiq','/api/alerts/adsbiq/check','/api/alerts/opensky','/api/alerts/opensky/check','/api/alerts/planetrack','/api/alerts/planetrack/check','/api/alerts/mapflights','/api/alerts/mapflights/check','/api/alerts/flyoverhead','/api/alerts/flyoverhead/check','/api/alerts/airplaneslive/check','/api/alerts/adsbhub/check','/api/acars/search','/api/acars/track','/api/acars/key','/api/acars/check','/api/acars/stop','/api/tracker/action','/api/tracker/key','/api/aircraft/skylink/key'):
             return self.send_json({'error':'Unknown endpoint'},404)
         origin=self.headers.get('Origin','')
         host=self.headers.get('Host','')
@@ -234,6 +234,17 @@ class App(BaseHTTPRequestHandler):
         if length<0 or length>(65536 if path=='/api/preferences' else alerts.API_MAX):raise ValueError('Request too large')
         payload=json.loads(self.rfile.read(length)) if length else {}
         if not isinstance(payload,dict):raise ValueError('Expected a JSON object')
+        if path=='/api/aircraft/skylink/key':
+            if origin not in ('http://'+host,'https://'+host) or self.headers.get('X-Airspace-SkyLink')!='1' or self.headers.get('Content-Type','').split(';')[0]!='application/json':
+                return self.send_json({'error':'SkyLink key changes require the local website'},403)
+            try:
+                hostname=urlsplit('http://'+host).hostname
+                if hostname!='localhost' and not any(ipaddress.ip_address(hostname) in ipaddress.ip_network(prefix) for prefix in ranges):
+                    raise ValueError()
+            except (ValueError,TypeError):
+                return self.send_json({'error':'Use the local or Tailscale IP address'},403)
+            from . import skylink_cache
+            return self.send_json(skylink_cache.save_key(payload))
         if path=='/api/preferences':
             return self.send_json(shared_settings.update(payload))
         if path=='/api/tracker/action': return self.send_json(tracker.mutate(payload))
@@ -359,7 +370,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/monitoring/wifi': return self.wifi_post()
         if path.startswith('/api/flights/'):
             return self.flights_post(path)
-        if path=='/api/preferences' or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
+        if path in ('/api/preferences','/api/aircraft/skylink/key') or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
             return self.alerts_post(path)
         if path not in ('/api/update/apply','/api/update/rollback'):
             return self.send_json({'error':'Unknown endpoint'},404)

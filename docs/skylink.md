@@ -4,3 +4,7 @@ User reports explicit provider permission for permanent personal storage of requ
 ## Direct free-trial keys
 
 For a licence issued by skylinkapi.com, use `.airspace-state/skylink-direct.key` (mode 600) or `SKYLINK_API_KEY`. Direct requests use `https://data.skylinkapi.com/v3.1` and `x-api-key`. RapidAPI remains separate. Direct credentials take precedence. No secrets are logged. Authentication errors pause attempts for 15 minutes; rate-limit errors pause for an hour. Existing database and quota counters are unchanged.
+
+## Website setup
+
+Settings → APIs → SkyLink · Aircraft database → Save key. The password input submits a direct key to the local server using the same-origin trusted network control plane. Never returned by the API or stored in browser storage. Plain HTTP on a trusted LAN is not encrypted; use a trusted network or HTTPS. Refresh shows locally counted requests and saved records. Removing the saved key retains the registry and does not remove any environment-provided credential.

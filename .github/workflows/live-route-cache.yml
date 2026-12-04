@@ -2,7 +2,7 @@ name: Persistent live route regression
 on:
   push:
     branches: [main]
-    paths: ['backend/live_route_cache.py','backend/live_details.py','backend/server.py','tests/test_live_route_cache.py','backend/aircraft_profile.py','backend/airframe_metadata.py','backend/skylink_cache.py','tests/test_skylink_cache.py','tests/test_airframe_metadata.py','tests/test_aircraft_profile.py','.github/workflows/live-route-cache.yml']
+    paths: ['backend/live_route_cache.py','backend/live_details.py','backend/server.py','tests/test_live_route_cache.py','backend/aircraft_profile.py','backend/airframe_metadata.py','backend/skylink_cache.py','tests/test_skylink_cache.py','tests/test_skylink_settings_http.py','frontend/skylink-ui.js','frontend/app.js','tests/test_airframe_metadata.py','tests/test_aircraft_profile.py','.github/workflows/live-route-cache.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,6 +14,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: node --input-type=module --check < frontend/skylink-ui.js && node --input-type=module --check < frontend/app.js
       - run: python3 -m compileall -q backend tests
       - run: python3 -m unittest tests.test_live_route_cache tests.test_live_details -v
       - run: python3 -m unittest discover -s tests -t . -q

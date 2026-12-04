@@ -7,7 +7,8 @@ import time
 from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import Thread
+from threading import Thread, Event
+from tempfile import NamedTemporaryFile
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -20,6 +21,7 @@ DAY_LIMIT=30
 HEX=re.compile(r'^[a-f0-9]{6}$')
 REG=re.compile(r'^[A-Z0-9-]{2,16}$')
 _started=False
+_wake=Event()
 def connect(path=None):
     db=sqlite3.connect(DB if path is None else path,timeout=1)
     db.execute('CREATE TABLE IF NOT EXISTS identity(hex TEXT PRIMARY KEY,reg TEXT,payload TEXT,expires REAL)')
@@ -38,6 +40,28 @@ def credentials():
     return '', ''
 def key():
     return credentials()[1]
+def save_key(payload):
+    """Only direct licence credentials are managed by this form."""
+    if payload.get('clear') is True:
+        DIRECT_KEY.unlink(missing_ok=True)
+    else:
+        token=payload.get('key')
+        if not isinstance(token,str) or not re.fullmatch(r'[!-~]{8,500}',token.strip()):
+            raise ValueError('Enter a valid SkyLink API key')
+        token=token.strip()
+        DIRECT_KEY.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
+        temp=None
+        try:
+            with NamedTemporaryFile(mode='w',dir=DIRECT_KEY.parent,delete=False) as out:
+                temp=Path(out.name)
+                os.fchmod(out.fileno(),0o600)
+                out.write(token+'\n')
+            os.replace(temp,DIRECT_KEY)
+        finally:
+            if temp is not None:temp.unlink(missing_ok=True)
+    _wake.set()
+    return status()
+
 def lookup_request(h,mode,token):
     headers={'User-Agent':'AirspaceAnalytics local reference cache'}
     if mode=='direct':
@@ -98,11 +122,12 @@ def store(db,h,reg,payload,now):
     return True
 def status():
     now=datetime.now(timezone.utc).strftime('%Y-%m-%d')
-    result={'enabled':bool(key()),'stored_aircraft':0,'requests_today':0,'requests_this_month':0,'monthly_limit':MONTH_LIMIT,'daily_limit':DAY_LIMIT}
+    mode,token=credentials()
+    result={'enabled':bool(token),'credential_type':mode,'direct_key_saved':DIRECT_KEY.is_file(),'stored_aircraft':0,'requests_today':0,'requests_this_month':0,'monthly_limit':MONTH_LIMIT,'daily_limit':DAY_LIMIT}
     if not DB.is_file():return result
     try:
         with closing(connect()) as db:
-            result['stored_aircraft']=db.execute('SELECT COUNT(*) FROM registry').fetchone()[0]
+            result['stored_aircraft'],result['last_saved']=db.execute('SELECT COUNT(*),MAX(fetched) FROM registry').fetchone()
             result['requests_today']=db.execute('SELECT COALESCE(SUM(n),0) FROM usage WHERE day=?',(now,)).fetchone()[0]
             result['requests_this_month']=db.execute('SELECT COALESCE(SUM(n),0) FROM usage WHERE day LIKE ?',(now[:7]+'%',)).fetchone()[0]
     except (OSError,sqlite3.Error):pass
@@ -131,6 +156,7 @@ def run_once():
             try:
                 if not 0<=float(a.get('seen',999))<=30:continue
             except (ValueError,TypeError):continue
+            if credentials()!=(mode,token):return
             if find(db,h,reg):continue
             if db.execute('SELECT 1 FROM misses WHERE hex=? AND reg=? AND retry_after>?',(h,reg,now)).fetchone():continue
             if not reserve(db,time.time()):break
@@ -141,7 +167,7 @@ def run_once():
             except HTTPError as e:
                 if e.code in (401,403,429):
                     print('[skylink] API returned HTTP '+str(e.code)+'; pausing requests',flush=True)
-                    time.sleep(3600 if e.code==429 else 900)
+                    _wake.wait(3600 if e.code==429 else 900)
                     return
                 if e.code!=404:return
                 payload={'found':False}
@@ -153,9 +179,10 @@ def run_once():
             time.sleep(1.1)
 def _loop():
     while True:
+        _wake.clear()
         try:run_once()
         except Exception:pass # Never log credentials or response contents.
-        time.sleep(15)
+        _wake.wait(15)
 def start():
     global _started
     if _started:return
