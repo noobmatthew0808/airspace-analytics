@@ -2,7 +2,7 @@
 from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import json, os, subprocess, threading, time, uuid
+import json, subprocess, threading, time, uuid
 
 STATE=Path(__file__).resolve().parents[1]/'.airspace-state'/'performance-schedule.json'
 ZONE=ZoneInfo('Europe/London')
@@ -83,7 +83,7 @@ def _worker():
                 minute=now.strftime('%Y-%m-%d %H:%M')
                 if minute!=last_minute:
                     target=_scheduled_mode(now)
-                    if target and _manual_until is None and target!=_active: _apply(target)
+                    if target and _manual_until is None and target!=_active: _apply(target,_seconds_until_maximum(now) if target=='silent' else None)
                     last_minute=minute
         except Exception as exc:
             global _error
@@ -120,7 +120,7 @@ def update(payload):
         mode=payload['mode']
         if mode not in ('silent','maximum'): raise ValueError('Choose silent or maximum')
         with _lock:
-            _apply(mode)
+            _apply(mode,_seconds_until_maximum() if mode=='silent' and _config['enabled'] else (7200 if mode=='silent' else None))
             _manual_until=_next_switch() if _config['enabled'] else None
             return snapshot()
     if set(payload)=={'schedule'} and isinstance(payload['schedule'],dict):
@@ -133,7 +133,7 @@ def update(payload):
             try:
                 _write(); _manual_until=None
                 target=_scheduled_mode()
-                if target: _apply(target)
+                if target: _apply(target,_seconds_until_maximum() if target=='silent' else None)
             except Exception:
                 _config=old
                 raise
