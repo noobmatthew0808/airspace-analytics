@@ -53,11 +53,21 @@ def _next_switch(now=None):
     candidates=[datetime.combine(day,t,ZONE) for day in (now.date(),now.date()+timedelta(days=1)) for t in times]
     return min(x for x in candidates if x>now)
 
-def _apply(mode):
+def _seconds_until_maximum(now=None):
+    now=now or datetime.now(ZONE)
+    target=clock_time.fromisoformat(_config['maximum_start'])
+    nxt=datetime.combine(now.date(),target,ZONE)
+    if nxt<=now: nxt+=timedelta(days=1)
+    return max(1,int((nxt-now).total_seconds()))
+
+def _apply(mode, delay_seconds=None):
     global _active,_error
+    if mode=='silent':
+        if not isinstance(delay_seconds,int) or not 1<=delay_seconds<=86400: raise ValueError('Invalid cooldown duration')
+    else: delay_seconds=0
     request_id=uuid.uuid4().hex
     tmp=REQUEST.with_suffix('.tmp')
-    tmp.write_text(mode+'\n'+request_id+'\n')
+    tmp.write_text(mode+'\\n'+str(delay_seconds)+'\\n'+request_id+'\\n')
     tmp.replace(REQUEST)
     deadline=time.monotonic()+18
     while time.monotonic()<deadline:
@@ -97,10 +107,6 @@ def start():
         _read(); _started=True
     threading.Thread(target=_worker,name='performance-scheduler',daemon=True).start()
 
-def _profile():
-    try: return subprocess.run(['/usr/bin/powerprofilesctl','get'],capture_output=True,text=True,timeout=2,check=True).stdout.strip()
-    except (OSError,subprocess.SubprocessError): return None
-
 def _service_active():
     try:
         r=subprocess.run(['/usr/bin/systemctl','is-active','adsb-cpu-latency.service'],capture_output=True,text=True,timeout=2)
@@ -112,7 +118,7 @@ def snapshot():
         now=datetime.now(ZONE); nxt=_next_switch(now)
         return {'schedule':dict(_config),'active_mode':_active,'scheduled_mode':_scheduled_mode(now),
                 'next_switch':nxt.strftime('%H:%M %Z') if nxt else None,
-                'power_profile':_profile(),'latency_service_active':_service_active(),'error':_error}
+                'latency_service_active':_service_active(),'error':_error}
 
 def update(payload):
     global _manual_until, _config
