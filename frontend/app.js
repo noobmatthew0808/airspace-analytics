@@ -1660,6 +1660,15 @@ async function renderSettings(){const rid=++renderId;
  bindExclusionPanel();
  $('#healthchecksFold').addEventListener('toggle',()=>{if($('#healthchecksFold').open)refreshHealthchecks()});
  $('#hcRefresh').onclick=()=>refreshHealthchecks(true);
+
+ $('#checkFlightDeckUpdate').onclick=async()=>{
+  const btn=$('#checkFlightDeckUpdate');btn.disabled=true;$('#flightDeckUpdateDetails').textContent='Checking the UK App Store…';
+  try{const response=await fetch('/api/app-updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await response.json();if(!response.ok)throw Error(d.error||'App Store check failed');showFlightDeckUpdate(d);}
+  catch(e){$('#flightDeckUpdateDetails').textContent=e.message||'App Store check failed';}
+  finally{btn.disabled=false;}
+ };
+ api('/api/app-updates').then(showFlightDeckUpdate).catch(e=>{if($('#flightDeckUpdateDetails'))$('#flightDeckUpdateDetails').textContent=e.message||'App Store monitor unavailable'});
+
  $$('.shortcut-edit-row').forEach(row=>row.addEventListener('toggle',()=>{if(row.open)$$('.shortcut-edit-row').forEach(other=>{if(other!==row)other.open=false});}));
  function settingsError(e){const area=$('#sharedSettingsFeedback');if(area){area.textContent=e.message||String(e);area.className='notice error-note'}}
  async function saveLinks(){try{await putLinks(collectSettingsLinks());const area=$('#sharedSettingsFeedback');if(area){area.textContent='Shortcuts saved on server';area.className='muted tiny'}return true}catch(e){settingsError(e);return false}}
