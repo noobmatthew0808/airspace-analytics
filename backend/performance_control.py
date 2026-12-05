@@ -121,7 +121,7 @@ def snapshot():
                 'latency_service_active':_service_active(),'error':_error}
 
 def update(payload):
-    global _manual_until
+    global _manual_until, _config
     if set(payload)=={'mode'}:
         mode=payload['mode']
         if mode not in ('silent','maximum'): raise ValueError('Choose silent or maximum')
@@ -135,7 +135,6 @@ def update(payload):
         c={'enabled':s['enabled'],'quiet_start':_valid_time(s['quiet_start']),'maximum_start':_valid_time(s['maximum_start'])}
         _validate(c)
         with _lock:
-            global _config
             old=_config; _config=c
             try:
                 _write(); _manual_until=None
