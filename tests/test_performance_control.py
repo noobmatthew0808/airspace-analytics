@@ -25,7 +25,7 @@ class PerformanceControlTests(unittest.TestCase):
    with patch.object(p,'REQUEST',request),patch.object(p,'RESULT',result),patch.object(p.uuid,'uuid4',return_value=fake_uuid):
     result.write_text(json.dumps({'request_id':'a'*32,'ok':True}))
     p._apply('maximum')
-   self.assertEqual(request.read_text(),'maximum\n'+'a'*32+'\n')
+   self.assertEqual(request.read_text(),'maximum\n0\n'+'a'*32+'\n')
    self.assertEqual(p._active,'maximum')
  def test_invalid_mode_rejected(self):
   with self.assertRaises(ValueError):p.update({'mode':'turbo'})
