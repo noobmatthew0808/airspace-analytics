@@ -47,7 +47,7 @@ class TestLocalAPI(unittest.TestCase):
       '/api/compare?period=today&bucket=hour&metric=flights',
       '/api/aircraft?q=A320','/api/aircraft/4ca123',
       '/api/database/rows?table=all_sightings&page=1&limit=30',
-      '/api/update/status','/api/update/check']:
+      '/api/update/status','/api/update/check','/api/performance']:
    code,headers,b=self.get(path)
    self.assertEqual(code,200,path)
    self.assertIsInstance(json.loads(b),dict)

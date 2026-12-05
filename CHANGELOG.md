@@ -1,3 +1,7 @@
+# v1.10.69 — Scheduled performance and cooling controls
+
+- Add trusted-network dashboard controls for Silent and Maximum performance, using the existing CPU latency service and powerprofilesctl profiles; add editable daily UK-local schedule. No feeder, Aerodrome database, analytics or iOS app changes.
+
 # v1.10.68 — Read-only server temperature monitoring
 
 - Add Settings server status with CPU package temperature, interval CPU usage, RAM, current power profile and exposed fan RPM; local 24-hour temperature history, sampled once per minute, and 1-hour/24-hour charts. No fan, power, network or feeder changes. Missing hardware data remains unavailable.
