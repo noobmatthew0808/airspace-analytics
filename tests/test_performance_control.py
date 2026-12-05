@@ -27,6 +27,12 @@ class PerformanceControlTests(unittest.TestCase):
     p._apply('maximum')
    self.assertEqual(request.read_text(),'maximum\n0\n'+'a'*32+'\n')
    self.assertEqual(p._active,'maximum')
+ def test_shell_helpers_have_valid_variable_expansions(self):
+  from pathlib import Path
+  root=Path(__file__).resolve().parents[1]
+  for name in ('performance-control.sh','performance-control-request.sh'):
+   content=(root/'scripts'/name).read_text()
+   self.assertNotIn(r'\${',content)
  def test_invalid_mode_rejected(self):
   with self.assertRaises(ValueError):p.update({'mode':'turbo'})
 
