@@ -397,7 +397,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/monitoring/wifi': return self.wifi_post()
         if path.startswith('/api/flights/'):
             return self.flights_post(path)
-        if path in ('/api/preferences','/api/aircraft/skylink/key') or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
+        if path in ('/api/preferences','/api/aircraft/skylink/key','/api/app-updates/check') or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
             return self.alerts_post(path)
         if path not in ('/api/update/apply','/api/update/rollback'):
             return self.send_json({'error':'Unknown endpoint'},404)
