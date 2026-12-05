@@ -12,6 +12,13 @@ if ! command -v python3 >/dev/null || ! command -v git >/dev/null || ! command -
 if [[ ! -f /opt/aerodrome/aircraft_history.db ]]; then echo 'Aerodrome database not found at expected location.'; exit 1; fi
 if ! runuser -u "$OWNER" -- test -r /opt/aerodrome/aircraft_history.db; then echo 'Website user cannot read Aerodrome database.'; exit 1; fi
 install -d -o "$OWNER" -g "$(id -gn "$OWNER")" -m 700 "$ROOT/.airspace-state"
+# Root-owned helper exposes only two fixed performance actions to the dashboard.
+install -o root -g root -m 0755 "$ROOT/scripts/performance-control.sh" /usr/local/sbin/airspace-performance-control
+cat > /etc/sudoers.d/airspace-performance-control <<SUDOERS
+$OWNER ALL=(root) NOPASSWD: /usr/local/sbin/airspace-performance-control silent, /usr/local/sbin/airspace-performance-control maximum
+SUDOERS
+chmod 0440 /etc/sudoers.d/airspace-performance-control
+visudo -cf /etc/sudoers.d/airspace-performance-control >/dev/null
 touch "$ROOT/.airspace-state/update-request"
 chown "$OWNER:$(id -gn "$OWNER")" "$ROOT/.airspace-state/update-request"
 cat > /etc/systemd/system/airspace-analytics.service <<UNIT

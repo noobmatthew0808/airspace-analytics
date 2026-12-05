@@ -21,7 +21,7 @@ import sys
 import time
 import traceback
 
-from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile, system_status
+from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile, system_status, performance_control
 
 BASE = Path(__file__).resolve().parents[1]
 STATIC = BASE / 'frontend'
@@ -146,6 +146,7 @@ class App(BaseHTTPRequestHandler):
             except ValueError:
                 return self.send_json({'error':'Invalid client address'},403)
         if path=='/api/monitoring/system': return self.send_json(system_status.snapshot())
+        if path=='/api/performance': return self.send_json(performance_control.snapshot())
         if path=='/api/monitoring/network': return self.send_json({**network_status.snapshot(),'control':wifi_control.snapshot()})
         if path=='/api/tracker': return self.send_json(tracker.snapshot())
         if path=='/api/tracker/settings': return self.send_json(tracker.settings())
@@ -369,8 +370,27 @@ class App(BaseHTTPRequestHandler):
         except (OSError,RuntimeError) as exc:
             return self.send_json({'error':str(exc) if isinstance(exc,RuntimeError) else 'Wi-Fi helper unavailable. Complete the one-time setup.'},503)
 
+    def performance_post(self):
+        origin=self.headers.get('Origin',''); host=self.headers.get('Host',''); site=self.headers.get('Sec-Fetch-Site','')
+        if (origin and origin not in ('http://'+host,'https://'+host)) or site not in ('','same-origin','none'):
+            return self.send_json({'error':'Cross-origin performance request blocked'},403)
+        try:
+            remote=ipaddress.ip_address(self.client_address[0])
+            ranges=('127.0.0.0/8','10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','100.64.0.0/10','::1/128','fc00::/7')
+            if not any(remote in ipaddress.ip_network(x) for x in ranges): return self.send_json({'error':'Performance controls are local-network only'},403)
+        except ValueError: return self.send_json({'error':'Invalid client address'},403)
+        if self.headers.get('Content-Type','').split(';')[0]!='application/json': return self.send_json({'error':'JSON content type required'},415)
+        try: length=int(self.headers.get('Content-Length','0'))
+        except ValueError: raise ValueError('Invalid request length')
+        if length<0 or length>4096: raise ValueError('Request too large')
+        payload=json.loads(self.rfile.read(length)) if length else {}
+        if not isinstance(payload,dict): raise ValueError('Expected a JSON object')
+        try: return self.send_json(performance_control.update(payload))
+        except (OSError,RuntimeError) as exc: return self.send_json({'error':str(exc)[:240]},503)
+
     def _post(self):
         path, _=self.get_query()
+        if path=='/api/performance': return self.performance_post()
         if path=='/api/monitoring/wifi': return self.wifi_post()
         if path.startswith('/api/flights/'):
             return self.flights_post(path)

@@ -649,6 +649,32 @@ function mountSystemStatus(panel){
  refresh();
 }
 
+function performanceControlMarkup(){
+ return '<section class="settings-network-section"><h2>Performance &amp; Cooling</h2><div class="network-panel" id="performancePanel"><div id="performanceCurrent" aria-live="polite">Checking performance mode…</div><div class="performance-controls"><button class="btn" type="button" data-performance-mode="silent">Silent fans</button><button class="btn" type="button" data-performance-mode="maximum">Maximum performance</button></div><div class="performance-schedule"><label><input id="performanceScheduleEnabled" type="checkbox" checked> Automatic daily schedule</label><div class="performance-times"><label>Quiet mode starts<input id="performanceQuietStart" type="time" value="23:00"></label><label>Maximum performance starts<input id="performanceMaximumStart" type="time" value="02:00"></label></div><button class="btn small" type="button" id="savePerformanceSchedule">Save schedule</button><span id="performanceFeedback" class="tiny muted" role="status"></span></div><small>Silent mode sets Balanced and stops the existing CPU latency service. Maximum performance sets Performance and starts it. Physical fan speed remains controlled by the laptop.</small></div></section>';
+}
+function mountPerformanceControl(panel){
+ if(!panel)return;
+ const current=panel.querySelector('#performanceCurrent'),feedback=panel.querySelector('#performanceFeedback');
+ async function refresh(){
+  try{const r=await fetch('/api/performance',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();
+   current.innerHTML='<strong>'+esc(d.active_mode==='maximum'?'Maximum performance':d.active_mode==='silent'?'Silent / cooldown':'Mode unavailable')+'</strong><span class="muted tiny"> · '+esc(d.power_profile||'Profile unavailable')+' · latency service '+(d.latency_service_active?'running':'stopped')+'</span>';
+   panel.querySelector('#performanceScheduleEnabled').checked=d.schedule.enabled;
+   panel.querySelector('#performanceQuietStart').value=d.schedule.quiet_start;
+   panel.querySelector('#performanceMaximumStart').value=d.schedule.maximum_start;
+   panel.querySelectorAll('[data-performance-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.performanceMode===d.active_mode));
+   feedback.textContent=d.error|| (d.schedule.enabled?'Next automatic switch: '+d.next_switch:'Automatic schedule disabled');
+  }catch{current.textContent='Performance controls unavailable. Run the dashboard installer again to install the permission helper.'}
+ }
+ panel.querySelectorAll('[data-performance-mode]').forEach(b=>b.onclick=async()=>{
+  b.disabled=true;feedback.textContent='Applying…';
+  try{const r=await fetch('/api/performance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mode:b.dataset.performanceMode})});const d=await r.json();if(!r.ok)throw Error(d.error||'Could not apply mode');feedback.textContent='Mode applied';await refresh()}catch(e){feedback.textContent=e.message}finally{b.disabled=false}
+ });
+ panel.querySelector('#savePerformanceSchedule').onclick=async()=>{
+  const b=panel.querySelector('#savePerformanceSchedule');b.disabled=true;feedback.textContent='Saving…';
+  try{const r=await fetch('/api/performance',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({schedule:{enabled:panel.querySelector('#performanceScheduleEnabled').checked,quiet_start:panel.querySelector('#performanceQuietStart').value,maximum_start:panel.querySelector('#performanceMaximumStart').value}})});const d=await r.json();if(!r.ok)throw Error(d.error||'Could not save schedule');feedback.textContent='Schedule saved';await refresh()}catch(e){feedback.textContent=e.message}finally{b.disabled=false}
+ };
+ refresh();setInterval(()=>{if(panel.isConnected&&!document.hidden)refresh()},15000);
+}
 async function renderHome(){
  const configured=getLinks();
  $('#page').innerHTML=`<div class="launcher-screen"><header class="launcher-header"><div class="launcher-brand"><span class="launcher-brand-icon">${icon('radar',23)}</span><div><h1>Airspace</h1><span>Your receiver tools</span></div></div><a class="launcher-settings" href="/analytics#settings" title="Manage links" aria-label="Settings">${icon('settings',19)}</a></header>
@@ -1599,7 +1625,7 @@ async function refreshHealthchecks(force=false){
 }
 
 async function renderSettings(){const rid=++renderId;
- $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+systemStatusMarkup()+
+ $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+systemStatusMarkup()+performanceControlMarkup()+
  `<div class="panel"><div id="sharedSettingsFeedback" role="status" class="muted tiny">${sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):''}</div>
  <div class="settings-group api-settings-group"><div><h3>APIs</h3><p>Aircraft identity, positions, flight status and datalink messages</p></div><div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsReferenceSources"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div></div>
  ${settingsRow('Launcher links','',`<details class="foldout" id="launcherEditor" ${launcherEditorExpanded?'open':''}><summary>Manage launcher links</summary>${settingsLinks()}</details>`)}
@@ -1610,6 +1636,7 @@ async function renderSettings(){const rid=++renderId;
  </div>`;
  refreshNetworkStatus($('#networkCurrent'));
  mountSystemStatus($('#systemPanel'));
+ mountPerformanceControl($('#performancePanel'));
  mountSettingsProviders($('#settingsAdsbProviders'));mountSkyLinkSettings($('#settingsSkyLink'));mountReferenceSources($('#settingsReferenceSources'));mountAcarsSettings($('#settingsAcarsProviders'));mountTrackerSettings($('#settingsTrackerProviders'));
  $('#launcherEditor').ontoggle=()=>{launcherEditorExpanded=$('#launcherEditor').open};
  bindExclusionPanel();
