@@ -2,7 +2,7 @@
 from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import json, subprocess, threading, time, uuid
+import json, os, subprocess, threading, time, uuid
 
 STATE=Path(__file__).resolve().parents[1]/'.airspace-state'/'performance-schedule.json'
 ZONE=ZoneInfo('Europe/London')
@@ -53,21 +53,11 @@ def _next_switch(now=None):
     candidates=[datetime.combine(day,t,ZONE) for day in (now.date(),now.date()+timedelta(days=1)) for t in times]
     return min(x for x in candidates if x>now)
 
-def _seconds_until_maximum(now=None):
-    now=now or datetime.now(ZONE)
-    target=clock_time.fromisoformat(_config['maximum_start'])
-    nxt=datetime.combine(now.date(),target,ZONE)
-    if nxt<=now: nxt+=timedelta(days=1)
-    return max(1,int((nxt-now).total_seconds()))
-
-def _apply(mode, delay_seconds=None):
+def _apply(mode):
     global _active,_error
-    if mode=='silent':
-        if not isinstance(delay_seconds,int) or not 1<=delay_seconds<=86400: raise ValueError('Invalid cooldown duration')
-    else: delay_seconds=0
     request_id=uuid.uuid4().hex
     tmp=REQUEST.with_suffix('.tmp')
-    tmp.write_text(mode+'\\n'+str(delay_seconds)+'\\n'+request_id+'\\n')
+    tmp.write_text(mode+'\\n'+request_id+'\\n')
     tmp.replace(REQUEST)
     deadline=time.monotonic()+18
     while time.monotonic()<deadline:
@@ -93,7 +83,7 @@ def _worker():
                 minute=now.strftime('%Y-%m-%d %H:%M')
                 if minute!=last_minute:
                     target=_scheduled_mode(now)
-                    if target and _manual_until is None and target!=_active: _apply(target,_seconds_until_maximum(now) if target=='silent' else None)
+                    if target and _manual_until is None and target!=_active: _apply(target)
                     last_minute=minute
         except Exception as exc:
             global _error
@@ -107,6 +97,10 @@ def start():
         _read(); _started=True
     threading.Thread(target=_worker,name='performance-scheduler',daemon=True).start()
 
+def _profile():
+    try: return subprocess.run(['/usr/bin/powerprofilesctl','get'],capture_output=True,text=True,timeout=2,check=True).stdout.strip()
+    except (OSError,subprocess.SubprocessError): return None
+
 def _service_active():
     try:
         r=subprocess.run(['/usr/bin/systemctl','is-active','adsb-cpu-latency.service'],capture_output=True,text=True,timeout=2)
@@ -118,15 +112,15 @@ def snapshot():
         now=datetime.now(ZONE); nxt=_next_switch(now)
         return {'schedule':dict(_config),'active_mode':_active,'scheduled_mode':_scheduled_mode(now),
                 'next_switch':nxt.strftime('%H:%M %Z') if nxt else None,
-                'latency_service_active':_service_active(),'error':_error}
+                'power_profile':_profile(),'latency_service_active':_service_active(),'error':_error}
 
 def update(payload):
-    global _manual_until, _config
+    global _manual_until
     if set(payload)=={'mode'}:
         mode=payload['mode']
         if mode not in ('silent','maximum'): raise ValueError('Choose silent or maximum')
         with _lock:
-            _apply(mode,_seconds_until_maximum() if mode=='silent' and _config['enabled'] else (7200 if mode=='silent' else None))
+            _apply(mode)
             _manual_until=_next_switch() if _config['enabled'] else None
             return snapshot()
     if set(payload)=={'schedule'} and isinstance(payload['schedule'],dict):
@@ -135,11 +129,12 @@ def update(payload):
         c={'enabled':s['enabled'],'quiet_start':_valid_time(s['quiet_start']),'maximum_start':_valid_time(s['maximum_start'])}
         _validate(c)
         with _lock:
+            global _config
             old=_config; _config=c
             try:
                 _write(); _manual_until=None
                 target=_scheduled_mode()
-                if target: _apply(target,_seconds_until_maximum() if target=='silent' else None)
+                if target: _apply(target)
             except Exception:
                 _config=old
                 raise
