@@ -21,7 +21,7 @@ import sys
 import time
 import traceback
 
-from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile, system_status, performance_control
+from . import data, alerts, healthchecks, live_terminal, live_details, flights_log, flights_live, flights_cache, shared_settings, acars, tracker, network_status, wifi_control, live_route_cache, aircraft_profile, system_status, performance_control, app_updates
 
 BASE = Path(__file__).resolve().parents[1]
 STATIC = BASE / 'frontend'
@@ -137,6 +137,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/live/routes/cached': return self.send_json(live_route_cache.cached(q))
         if path=='/api/live/details': return self.send_json(live_details.details(q))
         if path=='/api/alerts': return self.send_json(alerts.snapshot())
+        if path=='/api/app-updates': return self.send_json(app_updates.snapshot())
         if path.startswith(('/api/acars/','/api/tracker')) or path in ('/api/monitoring/network','/api/monitoring/system'):
             try:
                 remote=ipaddress.ip_address(self.client_address[0])
@@ -218,7 +219,7 @@ class App(BaseHTTPRequestHandler):
 
     def alerts_post(self, path):
         """Same-origin, trusted-LAN-only control plane for personal alert rules."""
-        if path not in ('/api/preferences','/api/alerts/rule','/api/alerts/delete','/api/alerts/ntfy','/api/alerts/test','/api/alerts/receiver','/api/alerts/receiver/check','/api/alerts/flyitaly','/api/alerts/flyitaly/check','/api/alerts/adsblol','/api/alerts/adsblol/check','/api/alerts/adsbfi/check','/api/alerts/avioadsb','/api/alerts/avioadsb/check','/api/alerts/adsbiq','/api/alerts/adsbiq/check','/api/alerts/opensky','/api/alerts/opensky/check','/api/alerts/planetrack','/api/alerts/planetrack/check','/api/alerts/mapflights','/api/alerts/mapflights/check','/api/alerts/flyoverhead','/api/alerts/flyoverhead/check','/api/alerts/airplaneslive/check','/api/alerts/adsbhub/check','/api/acars/search','/api/acars/track','/api/acars/key','/api/acars/check','/api/acars/stop','/api/tracker/action','/api/tracker/key','/api/aircraft/skylink/key'):
+        if path not in ('/api/preferences','/api/alerts/rule','/api/alerts/delete','/api/alerts/ntfy','/api/alerts/test','/api/alerts/receiver','/api/alerts/receiver/check','/api/alerts/flyitaly','/api/alerts/flyitaly/check','/api/alerts/adsblol','/api/alerts/adsblol/check','/api/alerts/adsbfi/check','/api/alerts/avioadsb','/api/alerts/avioadsb/check','/api/alerts/adsbiq','/api/alerts/adsbiq/check','/api/alerts/opensky','/api/alerts/opensky/check','/api/alerts/planetrack','/api/alerts/planetrack/check','/api/alerts/mapflights','/api/alerts/mapflights/check','/api/alerts/flyoverhead','/api/alerts/flyoverhead/check','/api/alerts/airplaneslive/check','/api/alerts/adsbhub/check','/api/acars/search','/api/acars/track','/api/acars/key','/api/acars/check','/api/acars/stop','/api/tracker/action','/api/tracker/key','/api/aircraft/skylink/key','/api/app-updates/check'):
             return self.send_json({'error':'Unknown endpoint'},404)
         origin=self.headers.get('Origin','')
         host=self.headers.get('Host','')
@@ -267,6 +268,8 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/alerts/ntfy':
             alerts.save_notifier(payload)
             return self.send_json({'ok':True})
+        if path=='/api/app-updates/check':
+            return self.send_json(app_updates.check_once())
         if path=='/api/alerts/adsbfi/check':
             return self.send_json(alerts.run_provider_test('adsbfi'))
         for provider in ('mapflights','flyoverhead'):
@@ -469,6 +472,7 @@ def run():
     ThreadingHTTPServer.daemon_threads=True
     server=ThreadingHTTPServer((host,port),App)
     alerts.start()
+    app_updates.start()
     live_route_cache.start()
     from . import airframe_metadata
     airframe_metadata.start()
