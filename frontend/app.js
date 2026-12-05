@@ -1558,6 +1558,23 @@ function updateBox(){return `<div class="auth-box">
   <div class="tiny muted" id="updateProgress"></div>
  </div>`}
 
+function appUpdatesBox(){return `<div class="auth-box">
+   <div class="status-row" style="margin-bottom:9px"><i class="dot" id="flightDeckUpdateDot"></i><strong id="flightDeckUpdateHeading">Checking UK App Store…</strong></div>
+   <div class="tiny muted" id="flightDeckUpdateDetails">Automatic checks every 10 minutes · Uses existing Airspace ntfy notifications.</div>
+   <div class="setting-actions"><button class="btn" id="checkFlightDeckUpdate" type="button">${icon('refresh')} Check now</button><a class="btn" href="https://apps.apple.com/gb/app/flightdeck-flight-tracker/id6759628645" target="_blank" rel="noopener">Open App Store</a></div>
+   <div class="tiny muted" id="flightDeckUpdateNotes"></div>
+  </div>`}
+
+function showFlightDeckUpdate(d){
+ const heading=$('#flightDeckUpdateHeading'),details=$('#flightDeckUpdateDetails'),dot=$('#flightDeckUpdateDot'),notes=$('#flightDeckUpdateNotes');
+ if(!heading||!details||!dot||!notes)return;
+ heading.textContent=d.error?'App Store check unavailable':'FlightDeck · Version '+(d.version||'—');
+ dot.classList.toggle('good',!!d.version&&!d.error);dot.classList.toggle('bad',!!d.error);
+ const checked=d.checked_at?new Date(d.checked_at*1000).toLocaleString('en-GB',{hour12:false}):'Not checked yet';
+ details.textContent=(d.error?d.error:'Last checked '+checked)+' · Automatic checks every 10 minutes · Existing ntfy topic';
+ notes.textContent=d.release_notes||'No release notes supplied by Apple.';
+}
+
 function monitoringBox(){
  return '<details class="foldout" id="healthchecksFold"><summary><span>'+icon('activity',17)+' View Healthchecks.io status and downtime</span>'+icon('chevron',17)+'</summary>'+
   '<div class="hc-wrapper"><div class="hc-toolbar"><span class="tiny muted" id="hcCheckedAt">Open to load checks</span><button type="button" class="btn small" id="hcRefresh">'+icon('refresh',14)+' Refresh</button></div>'+
@@ -1631,6 +1648,7 @@ async function renderSettings(){const rid=++renderId;
  ${settingsRow('Launcher links','',`<details class="foldout" id="launcherEditor" ${launcherEditorExpanded?'open':''}><summary>Manage launcher links</summary>${settingsLinks()}</details>`)}
  ${settingsRow('Excluded days from averages','',averageExclusionSettings())}
  ${settingsRow('GitHub updates','',updateBox())}
+  ${settingsRow('App Store updates','FlightDeck release notifications',appUpdatesBox())}
  ${settingsRow('Server monitoring','',monitoringBox())}
   ${settingsRow('Aerodrome database','',`<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">${loading()}</a>`)}
  </div>`;
