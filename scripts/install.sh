@@ -22,12 +22,12 @@ cat > /etc/systemd/system/airspace-performance-control.service <<UNIT
 Description=Apply allow-listed Airspace Analytics CPU performance mode
 
 [Service]
+Group=$(id -gn "$OWNER")
 Type=oneshot
 ExecStart=/usr/local/sbin/airspace-performance-control-request $ROOT/.airspace-state/performance-request
 NoNewPrivileges=false
 PrivateTmp=true
 ProtectSystem=full
-ProtectHome=true
 UNIT
 cat > /etc/systemd/system/airspace-performance-control.path <<UNIT
 [Unit]
@@ -101,6 +101,10 @@ Unit=airspace-analytics-update.service
 [Install]
 WantedBy=multi-user.target
 UNIT
+install -d -o root -g "$(id -gn "$OWNER")" -m 0750 /run/airspace-performance-control
+cat > /etc/tmpfiles.d/airspace-performance-control.conf <<TMPFILES
+d /run/airspace-performance-control 0750 root $(id -gn "$OWNER") - -
+TMPFILES
 systemctl daemon-reload
 systemctl enable --now airspace-analytics.service
 systemctl enable --now airspace-analytics-update.path

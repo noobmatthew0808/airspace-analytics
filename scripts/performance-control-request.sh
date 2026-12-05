@@ -2,7 +2,7 @@
 # Root systemd path-unit worker; request file contents are strictly allow-listed.
 set -euo pipefail
 REQUEST="${1:?request file required}"
-RESULT="$(dirname "$REQUEST")/performance-result.json"
+RESULT="/run/airspace-performance-control/result.json"
 MODE="$(sed -n '1p' "$REQUEST")"
 REQUEST_ID="$(sed -n '2p' "$REQUEST")"
 if [[ ! "$REQUEST_ID" =~ ^[a-f0-9]{32}$ ]] || [[ "$MODE" != silent && "$MODE" != maximum ]]; then

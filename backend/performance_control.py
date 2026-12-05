@@ -7,7 +7,7 @@ import json, os, subprocess, threading, time, uuid
 STATE=Path(__file__).resolve().parents[1]/'.airspace-state'/'performance-schedule.json'
 ZONE=ZoneInfo('Europe/London')
 REQUEST=STATE.parent/'performance-request'
-RESULT=STATE.parent/'performance-result.json'
+RESULT=Path('/run/airspace-performance-control/result.json')
 _lock=threading.RLock()
 _started=False
 _config={'enabled':True,'quiet_start':'23:00','maximum_start':'02:00'}

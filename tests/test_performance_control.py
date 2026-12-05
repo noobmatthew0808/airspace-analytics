@@ -1,4 +1,5 @@
-import unittest
+import json, tempfile, unittest
+from pathlib import Path
 from unittest.mock import patch
 from datetime import datetime
 from backend import performance_control as p
@@ -17,10 +18,15 @@ class PerformanceControlTests(unittest.TestCase):
    with self.assertRaises(ValueError):p._valid_time(value)
  def test_equal_times_rejected(self):
   with self.assertRaises(ValueError):p._validate({'enabled':True,'quiet_start':'23:00','maximum_start':'23:00'})
- def test_manual_mode_calls_fixed_helper(self):
-  with patch.object(p.subprocess,'run') as run:
-   run.return_value.returncode=0;p.update({'mode':'maximum'})
-   self.assertEqual(run.call_args.args[0],['/usr/bin/sudo','-n',p.HELPER,'maximum'])
+ def test_apply_writes_allowlisted_request_and_waits_for_result(self):
+  with tempfile.TemporaryDirectory() as tmp:
+   request=Path(tmp)/'request';result=Path(tmp)/'result.json'
+   fake_uuid=type('U',(),{'hex':'a'*32})()
+   with patch.object(p,'REQUEST',request),patch.object(p,'RESULT',result),patch.object(p.uuid,'uuid4',return_value=fake_uuid):
+    result.write_text(json.dumps({'request_id':'a'*32,'ok':True}))
+    p._apply('maximum')
+   self.assertEqual(request.read_text(),'maximum\n'+'a'*32+'\n')
+   self.assertEqual(p._active,'maximum')
  def test_invalid_mode_rejected(self):
   with self.assertRaises(ValueError):p.update({'mode':'turbo'})
 
