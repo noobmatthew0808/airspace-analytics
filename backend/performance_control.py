@@ -2,11 +2,12 @@
 from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
-import json, subprocess, threading, time
+import json, os, subprocess, threading, time, uuid
 
 STATE=Path(__file__).resolve().parents[1]/'.airspace-state'/'performance-schedule.json'
 ZONE=ZoneInfo('Europe/London')
-HELPER='/usr/local/sbin/airspace-performance-control'
+REQUEST=STATE.parent/'performance-request'
+RESULT=STATE.parent/'performance-result.json'
 _lock=threading.RLock()
 _started=False
 _config={'enabled':True,'quiet_start':'23:00','maximum_start':'02:00'}
@@ -54,9 +55,22 @@ def _next_switch(now=None):
 
 def _apply(mode):
     global _active,_error
-    r=subprocess.run(['/usr/bin/sudo','-n',HELPER,mode],capture_output=True,text=True,timeout=15)
-    if r.returncode: raise RuntimeError((r.stderr or r.stdout or 'Performance helper failed').strip()[-220:])
-    _active=mode; _error=None
+    request_id=uuid.uuid4().hex
+    tmp=REQUEST.with_suffix('.tmp')
+    tmp.write_text(mode+'\\n'+request_id+'\\n')
+    tmp.replace(REQUEST)
+    deadline=time.monotonic()+18
+    while time.monotonic()<deadline:
+        try:
+            result=json.loads(RESULT.read_text())
+            if result.get('request_id')==request_id:
+                if not result.get('ok'): raise RuntimeError(result.get('error','Performance helper failed')[:220])
+                _active=mode; _error=None
+                return
+        except (OSError,ValueError):
+            pass
+        time.sleep(.2)
+    raise RuntimeError('Timed out waiting for the system performance controller')
 
 def _worker():
     global _manual_until
