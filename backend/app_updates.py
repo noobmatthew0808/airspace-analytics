@@ -16,7 +16,7 @@ APP_STORE_URL = f"https://apps.apple.com/gb/app/flightdeck-flight-tracker/id{APP
 LOOKUP_URL = "https://itunes.apple.com/lookup?" + urlencode({"id": APP_ID, "country": COUNTRY})
 CHECK_SECONDS = 600
 _STATE_KEY = "app_store_flightdeck_version"
-_lock = threading.Lock()
+_lock = threading.RLock()
 _started = False
 _status = {
     "app": "FlightDeck – Flight Tracker",
