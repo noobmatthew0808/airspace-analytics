@@ -1,3 +1,7 @@
+# v1.10.70 — FlightDeck App Store update alerts
+
+- Monitor the UK App Store listing for FlightDeck every 10 minutes. Notify through the existing Airspace Analytics ntfy server, topic and saved token when the version changes; include release notes and a direct App Store link. Add Settings status and manual check. First run records the current version without sending a false alert. No changes to aircraft alert rules, receiver, Aerodrome or feeder services.
+
 # v1.10.69 — Scheduled performance and cooling controls
 
 - Add trusted-network dashboard controls for Silent and Maximum performance, using the existing CPU latency service and powerprofilesctl profiles; add editable daily UK-local schedule. No feeder, Aerodrome database, analytics or iOS app changes.
