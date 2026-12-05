@@ -57,7 +57,7 @@ def _apply(mode):
     global _active,_error
     request_id=uuid.uuid4().hex
     tmp=REQUEST.with_suffix('.tmp')
-    tmp.write_text(mode+'\\n'+request_id+'\\n')
+    tmp.write_text(mode+'\n'+request_id+'\n')
     tmp.replace(REQUEST)
     deadline=time.monotonic()+18
     while time.monotonic()<deadline:
