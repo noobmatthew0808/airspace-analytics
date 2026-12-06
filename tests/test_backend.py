@@ -1,7 +1,9 @@
 import os
+import threading
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from contextlib import closing
 from datetime import datetime,timezone
 from .make_sample_db import seed
@@ -163,5 +165,26 @@ class TestReadOnlyAnalytics(unittest.TestCase):
 
     def test_iso_epoch_uk_summer(self):
         self.assertEqual(data.epoch('2026-07-01T12:00'),int(datetime(2026,7,1,11,0,tzinfo=timezone.utc).timestamp()))
+
+
+    def test_all_time_patterns_are_cached_across_minute_changes(self):
+        data._CACHE.clear()
+        payload={'weekday':[],'hourly':[]}
+        with patch.object(data,'resolve_period',side_effect=[(100,10000,'all'),(100,10100,'all')]), \
+             patch.object(data,'_patterns_uncached',return_value=payload) as calculate:
+            self.assertIs(data.patterns({'period':'all','metric':'flights'}),payload)
+            self.assertIs(data.patterns({'period':'all','metric':'flights'}),payload)
+        self.assertEqual(calculate.call_count,1)
+        data._CACHE.clear()
+
+    def test_traffic_cache_warmup_is_idempotent_and_nonblocking(self):
+        data._WARMUP_STARTED=False
+        with patch.object(threading,'Thread') as thread:
+            data.start_warmup()
+            data.start_warmup()
+        thread.assert_called_once()
+        thread.return_value.start.assert_called_once()
+        data._WARMUP_STARTED=False
+
 
 if __name__=='__main__':unittest.main()

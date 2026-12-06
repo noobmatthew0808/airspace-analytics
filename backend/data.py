@@ -11,7 +11,7 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from pathlib import Path
 from threading import Lock, BoundedSemaphore
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 from urllib.parse import quote
 from zoneinfo import ZoneInfo
@@ -324,10 +324,10 @@ def hours_in_range(start: int, end: int):
         yield ts
 
 
-def _take_cached(key: tuple) -> dict | None:
+def _take_cached(key: tuple, ttl: int = CACHE_SECONDS) -> dict | None:
     with _CACHE_LOCK:
         val = _CACHE.get(key)
-        if val and monotonic() - val[0] < CACHE_SECONDS:
+        if val and monotonic() - val[0] < ttl:
             _CACHE.move_to_end(key)
             return val[1]
         if val:
@@ -443,8 +443,10 @@ def analyze(args: dict[str, str]) -> dict[str, Any]:
     cached = _take_cached(aligned_key)
     if cached is not None:
         return cached
-    if not _DB_SEM.acquire(timeout=0.2):
-        raise DataError('The database is already processing another analysis. Please retry shortly.')
+    # Wait behind the one-at-a-time read queue (including startup cache warm-up)
+    # rather than failing quickly while another safe, read-only query is active.
+    if not _DB_SEM.acquire(timeout=15.0):
+        raise DataError('The database is busy with another analysis. Please retry shortly.')
     try:
         result = _analyze_uncached(start, end, preset, metric, group, flt)
         _put_cached(aligned_key, result)
@@ -995,10 +997,15 @@ def patterns(args:dict[str,str]) -> dict:
     if metric not in ('flights','aircraft','observations'): raise DataError('Invalid measurement')
     filters=validate_filters(args)
     excluded=excluded_dates_from_args(args.get('exclude_days',''))
-    key=('patterns',start//60,end//60,metric,tuple(sorted(filters.items())),tuple(sorted(excluded)))
-    cached=_take_cached(key)
+    # All-time weekday/hour averages change slowly. Cache them for ten minutes
+    # so navigating away and back does not rescan the entire history.
+    all_time = preset == 'all'
+    key=('patterns',start//60,end//600 if all_time else end//60,metric,tuple(sorted(filters.items())),tuple(sorted(excluded)))
+    cached=_take_cached(key,600 if all_time else CACHE_SECONDS)
     if cached:return cached
-    if not _DB_SEM.acquire(timeout=0.2):
+    # Wait behind the one-at-a-time read queue rather than failing while a
+    # startup warm-up or another safe read-only analysis is active.
+    if not _DB_SEM.acquire(timeout=15.0 if all_time else 0.2):
         raise DataError('An analysis is already running. Please try again shortly.')
     try:
         result=_patterns_uncached(start,end,metric,filters,excluded)
@@ -1006,6 +1013,33 @@ def patterns(args:dict[str,str]) -> dict:
         return result
     finally:
         _DB_SEM.release()
+
+
+_WARMUP_LOCK = Lock()
+_WARMUP_STARTED = False
+
+def start_warmup() -> None:
+    """Warm default all-time pattern aggregates without delaying server startup.
+
+    Only the aggregate result is cached in memory; Aerodrome remains read-only
+    and no raw observations are copied into another store.
+    """
+    global _WARMUP_STARTED
+    with _WARMUP_LOCK:
+        if _WARMUP_STARTED:
+            return
+        _WARMUP_STARTED = True
+
+    def worker():
+        sleep(8)
+        try:
+            patterns({'period':'all','metric':'flights','exclude_days':'2026-11-09'})
+        except Exception:
+            # Warm-up is best-effort and must never prevent the server starting.
+            pass
+
+    from threading import Thread
+    Thread(target=worker,name='traffic-pattern-cache-warmup',daemon=True).start()
 
 
 def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):

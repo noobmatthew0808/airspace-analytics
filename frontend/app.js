@@ -662,8 +662,8 @@ function mountPerformanceControl(panel){
    panel.querySelector('#performanceQuietStart').value=d.schedule.quiet_start;
    panel.querySelector('#performanceMaximumStart').value=d.schedule.maximum_start;
    panel.querySelectorAll('[data-performance-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.performanceMode===d.active_mode));
-   feedback.textContent=d.error|| (d.schedule.enabled?'Next automatic switch: '+d.next_switch:'Automatic schedule disabled');
-  }catch{current.textContent='Performance controls unavailable. Run the dashboard installer again to install the permission helper.'}
+   feedback.textContent=!d.helper_ready?'Permission helper needs updating. Run: cd "$(systemctl show airspace-analytics.service -p WorkingDirectory --value)" && sudo bash scripts/install.sh':(d.error|| (d.schedule.enabled?'Next automatic switch: '+d.next_switch:'Automatic schedule disabled'));
+  }catch{current.textContent='Performance controls unavailable. Refresh the root-owned helper with the dashboard installer.'}
  }
  panel.querySelectorAll('[data-performance-mode]').forEach(b=>b.onclick=async()=>{
   b.disabled=true;feedback.textContent='Applying…';
@@ -1024,9 +1024,13 @@ async function fillPatterns(rid,a){
      graph.setAttribute('aria-expanded',String(open));
    };
  };
- try{await renderStats();await renderCalendar();}
- catch(e){if(rid!==renderId||run!==patternsRequestId)return;
-  for(const id of ['weekdayPattern','hourPattern','heatmap']){const el=$('#'+id);if(el&&el.innerHTML.includes('spinner'))el.innerHTML=`<div class="empty">${esc(e.message)}</div>`;}
+ const results=await Promise.allSettled([renderStats(),renderCalendar()]);
+ if(rid!==renderId||run!==patternsRequestId)return;
+ if(results[0].status==='rejected'){
+  for(const id of ['weekdayPattern','hourPattern']){const el=$('#'+id);if(el)el.innerHTML=safeError(results[0].reason);}
+ }
+ if(results[1].status==='rejected'){
+  const el=$('#heatmap');if(el)el.innerHTML=safeError(results[1].reason);
  }
 }
 

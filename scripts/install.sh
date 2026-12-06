@@ -109,5 +109,6 @@ systemctl daemon-reload
 systemctl enable --now airspace-analytics.service
 systemctl enable --now airspace-analytics-update.path
 systemctl enable --now airspace-performance-control.path
+systemctl restart airspace-performance-control.path
 printf '\nInstalled at http://%s:8088\n' "$(hostname -I | awk '{print $1}')"
 echo 'Only the Airspace Analytics service was installed. ADS-B feeders were not restarted.'

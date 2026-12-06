@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Root systemd path-unit worker; request file contents are strictly allow-listed.
 set -euo pipefail
-REQUEST="\${1:?request file required}"
+REQUEST="${1:?request file required}"
 RESULT="/run/airspace-performance-control/result.json"
 MODE="$(sed -n '1p' "$REQUEST")"
 DELAY="$(sed -n '2p' "$REQUEST")"

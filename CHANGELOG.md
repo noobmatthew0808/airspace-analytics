@@ -1,3 +1,12 @@
+# v1.10.71 — Repair performance controls and speed up Traffic
+
+- Fix incorrectly escaped Bash parameter expansions in both root-owned performance helper scripts; add end-to-end shell tests for silent/maximum actions, request validation and result reporting.
+- Start the saved Europe/London performance scheduler with the web server. Detect stale root-owned helper copies and clearly request a one-time installer refresh rather than silently timing out.
+- Make the installer refresh and restart only the Airspace Analytics performance-control path unit when rerun; no ADS-B feeder, Aerodrome or Docker services are touched.
+- Cache all-time weekday/hour summaries for ten minutes and warm that aggregate cache in the background after startup. Aerodrome remains read-only; no raw observations are copied or persisted.
+- Load the Traffic activity calendar and all-time pattern summaries independently, isolating panel errors. Queue read-only analytics behind an active query instead of failing immediately during warm-up.
+- Add targeted scheduler, cache, shell-helper and Traffic-loading regression tests. Preserve existing Traffic charts, filters, exclusions and breakdowns.
+
 # v1.10.70 — FlightDeck App Store update alerts
 
 - Monitor the UK App Store listing for FlightDeck every 10 minutes. Notify through the existing Airspace Analytics ntfy server, topic and saved token when the version changes; include release notes and a direct App Store link. Add Settings status and manual check. First run records the current version without sending a false alert. No changes to aircraft alert rules, receiver, Aerodrome or feeder services.
