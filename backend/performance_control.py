@@ -93,7 +93,11 @@ def _worker():
                 minute=now.strftime('%Y-%m-%d %H:%M')
                 if minute!=last_minute:
                     target=_scheduled_mode(now)
-                    if target and _manual_until is None and target!=_active: _apply(target,_seconds_until_maximum(now) if target=='silent' else None)
+                    if target and _manual_until is None and target!=_active:
+                        if not _helpers_current():
+                            _error='The root-owned performance helper needs updating. Run the Airspace Analytics installer once.'
+                        else:
+                            _apply(target,_seconds_until_maximum(now) if target=='silent' else None)
                     last_minute=minute
         except Exception as exc:
             global _error

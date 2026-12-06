@@ -662,8 +662,8 @@ function mountPerformanceControl(panel){
    panel.querySelector('#performanceQuietStart').value=d.schedule.quiet_start;
    panel.querySelector('#performanceMaximumStart').value=d.schedule.maximum_start;
    panel.querySelectorAll('[data-performance-mode]').forEach(b=>b.classList.toggle('selected',b.dataset.performanceMode===d.active_mode));
-   feedback.textContent=d.error|| (d.schedule.enabled?'Next automatic switch: '+d.next_switch:'Automatic schedule disabled');
-  }catch{current.textContent='Performance controls unavailable. Run the dashboard installer again to install the permission helper.'}
+   feedback.textContent=!d.helper_ready?'Permission helper needs updating. Run: cd "$(systemctl show airspace-analytics.service -p WorkingDirectory --value)" && sudo bash scripts/install.sh':(d.error|| (d.schedule.enabled?'Next automatic switch: '+d.next_switch:'Automatic schedule disabled'));
+  }catch{current.textContent='Performance controls unavailable. Refresh the root-owned helper with the dashboard installer.'}
  }
  panel.querySelectorAll('[data-performance-mode]').forEach(b=>b.onclick=async()=>{
   b.disabled=true;feedback.textContent='Applying…';

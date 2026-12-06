@@ -443,8 +443,10 @@ def analyze(args: dict[str, str]) -> dict[str, Any]:
     cached = _take_cached(aligned_key)
     if cached is not None:
         return cached
-    if not _DB_SEM.acquire(timeout=0.2):
-        raise DataError('The database is already processing another analysis. Please retry shortly.')
+    # Wait behind the one-at-a-time read queue (including startup cache warm-up)
+    # rather than failing quickly while another safe, read-only query is active.
+    if not _DB_SEM.acquire(timeout=15.0):
+        raise DataError('The database is busy with another analysis. Please retry shortly.')
     try:
         result = _analyze_uncached(start, end, preset, metric, group, flt)
         _put_cached(aligned_key, result)

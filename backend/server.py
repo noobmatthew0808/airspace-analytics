@@ -486,6 +486,8 @@ def run():
     tracker.start()
     network_status.start()
     system_status.start()
+    performance_control.start()
+    data.start_warmup()
     print(f'Airspace Analytics v{VERSION} on http://{host}:{port}; Aerodrome DB {data.db_path()}',flush=True)
     try: server.serve_forever(poll_interval=0.5)
     except KeyboardInterrupt: pass
