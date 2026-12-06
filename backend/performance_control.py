@@ -60,8 +60,21 @@ def _seconds_until_maximum(now=None):
     if nxt<=now: nxt+=timedelta(days=1)
     return max(1,int((nxt-now).total_seconds()))
 
+def _helpers_current():
+    """Confirm root-owned copies match the reviewed project helper scripts."""
+    root=Path(__file__).resolve().parents[1]
+    pairs=((root/'scripts/performance-control.sh',Path('/usr/local/sbin/airspace-performance-control')),
+           (root/'scripts/performance-control-request.sh',Path('/usr/local/sbin/airspace-performance-control-request')))
+    try:
+        return all(source.is_file() and installed.is_file() and source.read_bytes()==installed.read_bytes()
+                   for source,installed in pairs)
+    except OSError:
+        return False
+
 def _apply(mode, delay_seconds=None):
     global _active,_error
+    if not _helpers_current():
+        raise RuntimeError('The root-owned performance helper needs updating. Run the Airspace Analytics installer once.')
     if mode=='silent':
         if not isinstance(delay_seconds,int) or not 1<=delay_seconds<=86400: raise ValueError('Invalid cooldown duration')
     else: delay_seconds=0
@@ -122,7 +135,7 @@ def snapshot():
         now=datetime.now(ZONE); nxt=_next_switch(now)
         return {'schedule':dict(_config),'active_mode':_active,'scheduled_mode':_scheduled_mode(now),
                 'next_switch':nxt.strftime('%H:%M %Z') if nxt else None,
-                'latency_service_active':_service_active(),'error':_error}
+                'latency_service_active':_service_active(),'helper_ready':_helpers_current(),'error':_error}
 
 def update(payload):
     global _manual_until, _config

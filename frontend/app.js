@@ -1024,9 +1024,13 @@ async function fillPatterns(rid,a){
      graph.setAttribute('aria-expanded',String(open));
    };
  };
- try{await renderStats();await renderCalendar();}
- catch(e){if(rid!==renderId||run!==patternsRequestId)return;
-  for(const id of ['weekdayPattern','hourPattern','heatmap']){const el=$('#'+id);if(el&&el.innerHTML.includes('spinner'))el.innerHTML=`<div class="empty">${esc(e.message)}</div>`;}
+ const results=await Promise.allSettled([renderStats(),renderCalendar()]);
+ if(rid!==renderId||run!==patternsRequestId)return;
+ if(results[0].status==='rejected'){
+  for(const id of ['weekdayPattern','hourPattern']){const el=$('#'+id);if(el)el.innerHTML=safeError(results[0].reason);}
+ }
+ if(results[1].status==='rejected'){
+  const el=$('#heatmap');if(el)el.innerHTML=safeError(results[1].reason);
  }
 }
 
