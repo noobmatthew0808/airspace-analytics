@@ -96,7 +96,7 @@ def _apply(mode, delay_seconds=None):
     raise RuntimeError('Timed out waiting for the system performance controller')
 
 def _worker():
-    global _manual_until
+    global _manual_until,_error
     last_minute=None
     while True:
         try:
@@ -113,7 +113,6 @@ def _worker():
                             _apply(target,_seconds_until_maximum(now) if target=='silent' else None)
                     last_minute=minute
         except Exception as exc:
-            global _error
             _error=str(exc)[:220]
         time.sleep(10)
 
