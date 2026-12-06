@@ -26,18 +26,17 @@ class PerformanceShellTests(unittest.TestCase):
             log = root / "calls.log"
             systemctl = root / "systemctl"
             systemd_run = root / "systemd-run"
-            executable(systemctl, "printf 'systemctl'; printf ' <%s>' \"$@\"; echo >> \"$CALL_LOG\"\n")
-            executable(systemd_run, "printf 'systemd-run'; printf ' <%s>' \"$@\"; echo >> \"$CALL_LOG\"\n")
+            executable(systemctl, 'echo "$*" >> "$CALL_LOG"\n')
+            executable(systemd_run, 'echo "$*" >> "$CALL_LOG"\n')
             source = CONTROL.read_text().replace("/usr/bin/systemctl", str(systemctl)).replace("/usr/bin/systemd-run", str(systemd_run))
             script = root / "control.sh"
             script.write_text(source)
             result = subprocess.run(["bash", str(script), "silent", "10800"], env={**os.environ, "CALL_LOG": str(log)}, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             calls = log.read_text()
-            self.assertIn("systemd-run <", calls)
-            self.assertIn("--on-active=10800s", calls)
-            self.assertIn("adsb-cpu-latency-restore", calls)
-            self.assertIn("systemctl <stop> <adsb-cpu-latency.service>", calls)
+            self.assertIn("--unit=adsb-cpu-latency-restore --on-active=10800s", calls)
+            self.assertIn("stop adsb-cpu-latency-restore.timer", calls)
+            self.assertIn("stop adsb-cpu-latency.service", calls)
 
     def test_invalid_silent_delay_is_rejected_before_system_commands(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -45,8 +44,8 @@ class PerformanceShellTests(unittest.TestCase):
             log = root / "calls.log"
             systemctl = root / "systemctl"
             systemd_run = root / "systemd-run"
-            executable(systemctl, "echo called >> \"$CALL_LOG\"\n")
-            executable(systemd_run, "echo called >> \"$CALL_LOG\"\n")
+            executable(systemctl, 'echo called >> "$CALL_LOG"\n')
+            executable(systemd_run, 'echo called >> "$CALL_LOG"\n')
             script = root / "control.sh"
             script.write_text(CONTROL.read_text().replace("/usr/bin/systemctl", str(systemctl)).replace("/usr/bin/systemd-run", str(systemd_run)))
             result = subprocess.run(["bash", str(script), "silent", "0"], env={**os.environ, "CALL_LOG": str(log)}, text=True, capture_output=True)
@@ -58,14 +57,14 @@ class PerformanceShellTests(unittest.TestCase):
             root = Path(tmp)
             log = root / "calls.log"
             systemctl = root / "systemctl"
-            executable(systemctl, "printf 'systemctl'; printf ' <%s>' \"$@\"; echo >> \"$CALL_LOG\"\n")
+            executable(systemctl, 'echo "$*" >> "$CALL_LOG"\n')
             script = root / "control.sh"
             script.write_text(CONTROL.read_text().replace("/usr/bin/systemctl", str(systemctl)))
             result = subprocess.run(["bash", str(script), "maximum"], env={**os.environ, "CALL_LOG": str(log)}, text=True, capture_output=True)
             self.assertEqual(result.returncode, 0, result.stderr)
             calls = log.read_text()
-            self.assertIn("systemctl <stop> <adsb-cpu-latency-restore.timer>", calls)
-            self.assertIn("systemctl <start> <adsb-cpu-latency.service>", calls)
+            self.assertIn("stop adsb-cpu-latency-restore.timer", calls)
+            self.assertIn("start adsb-cpu-latency.service", calls)
 
     def _request_script(self, root: Path, controller: Path, result: Path) -> Path:
         source = REQUEST.read_text()
@@ -79,7 +78,7 @@ class PerformanceShellTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             controller = root / "controller"
-            executable(controller, "printf '%s\\n' \"$@\" > \"$CONTROL_LOG\"\n")
+            executable(controller, 'printf "%s\\n" "$@" > "$CONTROL_LOG"\n')
             request = root / "request"
             request.write_text("silent\n10800\n" + "a" * 32 + "\n")
             result = root / "result.json"
