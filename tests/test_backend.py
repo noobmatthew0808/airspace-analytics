@@ -72,6 +72,41 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         self.assertEqual(len(x['weekday']),7)
         self.assertEqual(len(x['hourly']),24)
 
+    def test_unfiltered_streaming_patterns_match_existing_results(self):
+        start,end,_=data.resolve_period({'period':'last_7d'})
+        filters=data.validate_filters({})
+        for metric in ('flights','aircraft','observations'):
+            expected=data._patterns_uncached_filtered(start,end,metric,filters,frozenset())
+            actual=data._patterns_uncached_unfiltered(start,end,metric,filters,frozenset())
+            self.assertEqual(actual,expected,metric)
+
+    def test_streamed_patterns_keep_session_state_across_chunks(self):
+        start,end,_=data.resolve_period({'period':'last_30d'})
+        filters=data.validate_filters({})
+        expected=data._patterns_uncached_unfiltered(
+            start,end,'flights',filters,frozenset())
+        with patch.object(data,'_PATTERN_QUERY_CHUNK_SECONDS',3*86400):
+            chunked=data._patterns_uncached_unfiltered(
+                start,end,'flights',filters,frozenset())
+        self.assertEqual(chunked,expected)
+
+    def test_unfiltered_pattern_query_uses_time_index_without_metadata_joins(self):
+        sql='EXPLAIN QUERY PLAN '+data._PATTERN_UNFILTERED_SQL
+        with closing(data.connection()) as db:
+            plan=[row[3] for row in db.execute(sql,(0,2**31-1))]
+        self.assertTrue(
+            any('USING INDEX idx_hourly_bucket_icao' in item for item in plan),
+            plan)
+        self.assertFalse(any('seen_aircraft' in item or 'route_cache' in item for item in plan),plan)
+        self.assertFalse(any('USE TEMP B-TREE FOR ORDER BY' in item for item in plan),plan)
+
+    def test_chunked_minute_coverage_matches_single_window_totals(self):
+        start,end,_=data.resolve_period({'period':'last_7d'})
+        expected=data.minute_samples_by_utc_hour(start,end)
+        with patch.object(data,'_COVERAGE_QUERY_CHUNK_SECONDS',2*86400):
+            chunked=data.minute_samples_by_utc_hour(start,end)
+        self.assertEqual(chunked,expected)
+
     def test_route_cache_join_uses_callsign_primary_key(self):
         sql = f'''EXPLAIN QUERY PLAN
             SELECT h.icao, r.airline
