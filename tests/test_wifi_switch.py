@@ -75,6 +75,7 @@ class WifiSwitchTests(unittest.TestCase):
     def test_network_panel_only_in_settings(self):
         app = (Path(__file__).resolve().parents[1]/'frontend/app.js').read_text()
         home = app.split('async function renderHome(){',1)[1].split('function queryArgs',1)[0]
-        settings = app.split('async function renderSettings(){',1)[1]
+        settings = app.split('function settingsMarkup(){',1)[1]
         self.assertNotIn('networkStatusMarkup()',home)
-        self.assertIn("title('','Settings')+networkStatusMarkup()",settings)
+        self.assertIn("settingsTabPanel('network',networkStatusMarkup(),'server')",settings)
+        self.assertIn("settingsTabsMarkup(serverStatusTabs,'server')",settings)

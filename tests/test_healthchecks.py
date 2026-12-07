@@ -70,15 +70,15 @@ class TestHealthchecks(unittest.TestCase):
 class TestMonitoringUIContract(unittest.TestCase):
     def test_section_is_in_settings_not_traffic_or_alerts(self):
         root = Path(__file__).resolve().parents[1]
-        js = (root / 'frontend/app.js').read_text()
-        server = (root / 'backend/server.py').read_text()
-        before_settings = js[:js.index('async function renderSettings()')]
-        settings = js[js.index('async function renderSettings()'):js.index('function setUpdateInfo(')]
-        self.assertNotIn('settingsRow(' + "'Server monitoring'", before_settings)
-        self.assertIn("settingsRow('Server monitoring','',monitoringBox())", settings)
+        js = (root / 'frontend/app.js').read_text(encoding='utf-8')
+        server = (root / 'backend/server.py').read_text(encoding='utf-8')
+        before_settings = js[:js.index('function settingsMarkup()')]
+        settings = js[js.index('function settingsMarkup()'):js.index('function setUpdateInfo(')]
+        self.assertNotIn("settingsRow('Server monitoring'", before_settings)
+        self.assertIn("settingsTabPanel('healthchecks',settingsRow('Health checks'", settings)
         self.assertIn("'/api/monitoring/healthchecks'", server)
         self.assertIn("async function renderExplore()", js)
-        self.assertIn("function renderAlertsPage", (root / 'frontend/alerts-ui.js').read_text())
+        self.assertIn("function renderAlertsPage", (root / 'frontend/alerts-ui.js').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

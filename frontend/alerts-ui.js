@@ -64,8 +64,8 @@ function providerCard(p,d){
  const verified=test?test.ok:!!(info.connected||info.last_success&&!info.error);
  const failed=test?test.ok===false:!!info.error;
  const state=failed||(!p.keyless&&!saved)?'missing':verified?'verified':p.keyless?'pending':'saved';
- const subtitle=p.keyless?(failed?'No key required · Test failed':verified?'No key required · Verified':(['airplaneslive','adsbhub'].includes(p.id)?'No key required · Test to activate':'No key required')):
-  !saved?'No key saved':failed?'Connection failed':verified?'Verified':'Key saved · Not tested';
+ const subtitle=p.keyless?(failed?'No key required · Connection failed':verified?'No key required · Verified':'No key required · Not tested'):
+  !saved?'Key required · Not configured':failed?'Connection failed':verified?'Verified':'Key saved · Not tested';
  const message=local?.message||test?.message||(info.error?'Connection failed: '+info.error:info.last_success?'Last successful connection: '+whenAlert(info.last_success):'');
  const error=local?local.error:failed;
  const usage=d.provider_usage?.[p.id];
@@ -228,7 +228,7 @@ let settingsProviderData=null;
 function settingsProviderMarkup(d){return   '<details class="foldout alert-config" id="alertApis"><summary><span>ADS-B providers <small>Flights · Backup alerts</small></span></summary>'+
   '<div class="alert-config-stack alert-nested">'+
   '<p class="alert-explainer">Configured sources share live aircraft data for Flights and opted-in backup alerts. Each has its own limits and connection test. Receiver-only data and rules are unchanged.</p>'+
-  '<div class="alert-api-legend"><span>'+providerIcon('key')+' Key required</span><span>'+providerIcon('keyless')+' Keyless</span><span>'+providerIcon('verified')+' Verified</span><span>'+providerIcon('saved')+' Key saved</span><span>'+providerIcon('missing')+' Missing / failed</span><span>'+providerIcon('pending')+' Not verified</span></div>'+
+  '<div class="alert-api-legend"><span>'+providerIcon('key')+' Key required</span><span>'+providerIcon('keyless')+' No key required</span><span>'+providerIcon('verified')+' Verified</span><span>'+providerIcon('saved')+' Key saved · Not tested</span><span>'+providerIcon('missing')+' Missing key / failed</span><span>'+providerIcon('pending')+' Not tested</span></div>'+
   providers.map(p=>providerCard(p,d)).join('')+
   '</div></details>';
 }
