@@ -1101,21 +1101,28 @@ def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
     return _patterns_uncached_filtered(start,end,metric,flt,excluded_dates)
 
 
+_PATTERN_UNFILTERED_SQL = """SELECT h.icao,h.hour_bucket,h.sighting_count,
+       h.first_seen_at,h.last_seen_at,h.callsign
+       FROM sightings_hourly AS h INDEXED BY idx_hourly_bucket_icao
+       WHERE h.hour_bucket >= ? AND h.hour_bucket < ?
+       ORDER BY h.hour_bucket,h.icao"""
+
+
 def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset()):
     from_hour=(start//3600)*3600
     until_hour=((end-1)//3600)*3600+3600
-    where=['h.hour_bucket >= ?','h.hour_bucket < ?']
-    params=[]
-    # A single-aircraft filter can still use Aerodrome's (icao, hour_bucket)
-    # primary key. The normal all-aircraft path is forced onto the existing
-    # (hour_bucket, icao) covering index, which also supplies the row order.
-    index_hint = ' INDEXED BY idx_hourly_bucket_icao' if flt['icao']=='all' else ''
-    if flt['icao']!='all':
-        where.append('h.icao = ?')
-        params.append(flt['icao'])
-    sql=f'''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign
-       FROM sightings_hourly AS h{index_hint}
-       WHERE '''+' AND '.join(where)+' ORDER BY h.hour_bucket,h.icao'
+    # A single-aircraft filter can use Aerodrome's (icao, hour_bucket)
+    # primary key; the normal all-aircraft path uses the time-leading covering
+    # index so the scan arrives already ordered without a temporary sort.
+    if flt['icao']=='all':
+        sql=_PATTERN_UNFILTERED_SQL
+        params=[]
+    else:
+        sql='''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign
+           FROM sightings_hourly AS h
+           WHERE h.hour_bucket >= ? AND h.hour_bucket < ? AND h.icao = ?
+           ORDER BY h.hour_bucket,h.icao'''
+        params=[flt['icao']]
 
     minute_hours=minute_samples_by_utc_hour(start,end)
     last_seen={}
