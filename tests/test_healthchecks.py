@@ -76,6 +76,8 @@ class TestMonitoringUIContract(unittest.TestCase):
         settings = js[js.index('function settingsMarkup()'):js.index('function setUpdateInfo(')]
         self.assertNotIn("settingsRow('Server monitoring'", before_settings)
         self.assertIn("settingsTabPanel('healthchecks',settingsRow('Health checks'", settings)
+        self.assertNotIn('healthchecksFold', js)
+        self.assertIn('<div id="hcDetails" aria-live="polite">', js)
         self.assertIn("'/api/monitoring/healthchecks'", server)
         self.assertIn("async function renderExplore()", js)
         self.assertIn("function renderAlertsPage", (root / 'frontend/alerts-ui.js').read_text(encoding='utf-8'))

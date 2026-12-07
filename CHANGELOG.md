@@ -1,3 +1,10 @@
+# v1.10.78 — Expand App Store and feeder shortcuts
+
+- Let Settings monitor multiple Apple App Store links, check them individually, and reuse the existing ntfy topic for release alerts.
+- Fit the Settings and Server Status tabs without horizontal scrolling, and show Health checks as soon as that tab opens.
+- Support a third launcher shortcut with either an external URL or a local port and path.
+- Preserve the built-in FlightDeck monitor and existing homepage shortcuts.
+
 # v1.10.77 — Organize Settings and clarify update completion
 
 - Group Settings into Overview, APIs, Server Status, Website Updates, and App Store Monitoring sections, with nested Network, Live readings, Performance & Cooling, and Health checks tabs.
