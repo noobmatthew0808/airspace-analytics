@@ -73,7 +73,7 @@ assert.match(month,/id="calendarRankPanel" class="month-rank-panel" hidden/);
 assert.doesNotMatch(year,/data-heat-graph/);
 assert.doesNotMatch(year,/id="calendarRankPanel"/);
 assert.match(source,/const graph=\$\('\[data-heat-graph\]'/);
-assert.match(source,/ranking\.innerHTML=renderMonthRanking\(response\.series,metric\)/);
+assert.match(source,/ranking\.innerHTML=renderMonthRanking\(response\.series,filters\.metric\)/);
 assert.match(source,/ranking\.hidden=!open/);
 assert.match(source,/graph\.setAttribute\('aria-expanded',String\(open\)\)/);
 console.log('PASS: Activity Calendar month header has Graph toggle, uses existing daily data, absent on year');
