@@ -27,8 +27,9 @@ DB_DEFAULT = '/opt/aerodrome/aircraft_history.db'
 MAX_WINDOW_SECONDS = 12 * 366 * 86400
 MAX_ROWS = 5_000_000  # guardrail; raw observations are never loaded
 # Keep each indexed history read comfortably below SQLite's safety deadline.
-# A week is small enough even when the receiver sees a high aircraft density.
-_PATTERN_QUERY_CHUNK_SECONDS = 7 * 86400
+# Daily windows avoid timing out on dense receiver histories while the stream
+# carries aircraft-session state across each boundary.
+_PATTERN_QUERY_CHUNK_SECONDS = 86400
 _COVERAGE_QUERY_CHUNK_SECONDS = 31 * 86400
 SESSION_GAP = 30 * 60
 # Carrier callsign prefixes observed on the receiver; inference is limited to
@@ -169,6 +170,9 @@ _CACHE: OrderedDict[tuple, tuple[float, dict]] = OrderedDict()
 _CACHE_LOCK = Lock()
 CACHE_SECONDS = 75
 CACHE_LIMIT = 35
+ALL_TIME_PATTERN_CACHE_SECONDS = 5 * 60
+_PATTERN_REFRESH_LOCK = Lock()
+_PATTERN_REFRESHING: set[tuple] = set()
 
 class DataError(Exception):
     pass
@@ -345,6 +349,15 @@ def _put_cached(key: tuple, result: dict) -> None:
         _CACHE.move_to_end(key)
         while len(_CACHE) > CACHE_LIMIT:
             _CACHE.popitem(last=False)
+
+
+def _peek_cached(key: tuple) -> tuple[float, dict] | None:
+    """Return a cached snapshot without discarding it when it is expired."""
+    with _CACHE_LOCK:
+        val = _CACHE.get(key)
+        if val:
+            _CACHE.move_to_end(key)
+        return val
 
 
 def minute_samples_by_utc_hour(start: int, end: int) -> dict[int, int]:
@@ -1018,17 +1031,31 @@ def patterns(args:dict[str,str]) -> dict:
     if metric not in ('flights','aircraft','observations'): raise DataError('Invalid measurement')
     filters=validate_filters(args)
     excluded=excluded_dates_from_args(args.get('exclude_days',''))
-    # All-time weekday/hour averages change slowly. Cache them for ten minutes
-    # so navigating away and back does not rescan the entire history.
     all_time = preset == 'all'
-    key=('patterns',start//60,end//600 if all_time else end//60,metric,tuple(sorted(filters.items())),tuple(sorted(excluded)))
-    cached=_take_cached(key,600 if all_time else CACHE_SECONDS)
-    if cached:return cached
+    # Keep one stable all-time key so a recently computed snapshot remains
+    # available across clock-boundary changes while its replacement is built.
+    key=('patterns',start//60,0 if all_time else end//60,metric,
+         tuple(sorted(filters.items())),tuple(sorted(excluded)))
+    if all_time:
+        cached=_peek_cached(key)
+        if cached:
+            created,result=cached
+            if monotonic()-created < ALL_TIME_PATTERN_CACHE_SECONDS:
+                return result
+            _schedule_pattern_refresh(key,start,end,metric,filters,excluded)
+            return {**result,'_cache_stale':True}
+    else:
+        cached=_take_cached(key)
+        if cached:return cached
     # Wait behind the one-at-a-time read queue rather than failing while a
     # startup warm-up or another safe read-only analysis is active.
     if not _DB_SEM.acquire(timeout=15.0 if all_time else 0.2):
         raise DataError('An analysis is already running. Please try again shortly.')
     try:
+        # Another request or the startup refresher may have populated the
+        # snapshot while this request waited for the database semaphore.
+        cached=_take_cached(key,ALL_TIME_PATTERN_CACHE_SECONDS if all_time else CACHE_SECONDS)
+        if cached:return cached
         result=_patterns_uncached(start,end,metric,filters,excluded)
         _put_cached(key,result)
         return result
@@ -1039,8 +1066,58 @@ def patterns(args:dict[str,str]) -> dict:
 _WARMUP_LOCK = Lock()
 _WARMUP_STARTED = False
 
+
+def _refresh_pattern_cache(key,start,end,metric,filters,excluded,*,wait=0.2) -> bool:
+    """Recompute one aggregate snapshot without exposing raw rows or writes."""
+    if not _DB_SEM.acquire(timeout=wait):
+        return False
+    try:
+        result=_patterns_uncached(start,end,metric,filters,excluded)
+        _put_cached(key,result)
+        return True
+    finally:
+        _DB_SEM.release()
+
+
+def _schedule_pattern_refresh(key,start,end,metric,filters,excluded) -> None:
+    """Refresh a stale all-time snapshot once, keeping its last good value."""
+    with _PATTERN_REFRESH_LOCK:
+        if key in _PATTERN_REFRESHING:
+            return
+        _PATTERN_REFRESHING.add(key)
+
+    def worker():
+        try:
+            # Let sibling Traffic requests (especially the activity calendar)
+            # enter the read queue first, then skip this refresh if it is busy.
+            sleep(2)
+            _refresh_pattern_cache(key,start,end,metric,filters,excluded,wait=0.2)
+        except Exception:
+            # Preserve the last successful snapshot. A later request or
+            # scheduled warm-up will retry after a transient database failure.
+            pass
+        finally:
+            with _PATTERN_REFRESH_LOCK:
+                _PATTERN_REFRESHING.discard(key)
+
+    from threading import Thread
+    try:
+        Thread(target=worker,name='traffic-pattern-cache-refresh',daemon=True).start()
+    except Exception:
+        with _PATTERN_REFRESH_LOCK:
+            _PATTERN_REFRESHING.discard(key)
+
+
+def _schedule_default_pattern_refresh() -> None:
+    args={'period':'all','metric':'flights','exclude_days':'2026-11-09'}
+    start,end,_=resolve_period(args)
+    filters=validate_filters(args)
+    excluded=excluded_dates_from_args(args['exclude_days'])
+    key=('patterns',start//60,0,'flights',tuple(sorted(filters.items())),tuple(sorted(excluded)))
+    _schedule_pattern_refresh(key,start,end,'flights',filters,excluded)
+
 def start_warmup() -> None:
-    """Warm default all-time pattern aggregates without delaying server startup.
+    """Warm default all-time patterns without delaying server startup.
 
     Only the aggregate result is cached in memory; Aerodrome remains read-only
     and no raw observations are copied into another store.
@@ -1054,7 +1131,7 @@ def start_warmup() -> None:
     def worker():
         sleep(8)
         try:
-            patterns({'period':'all','metric':'flights','exclude_days':'2026-11-09'})
+            _schedule_default_pattern_refresh()
         except Exception:
             # Warm-up is best-effort and must never prevent the server starting.
             pass

@@ -138,7 +138,7 @@ The service opens SQLite connections using URI `mode=ro` and `PRAGMA query_only=
 | `all_sightings` | Recent per-aircraft observations, first/latest date, and database viewer |
 | Other whitelisted Aerodrome tables | Browsing/export only |
 
-The website does **not** duplicate observations into another database. Small transient in-memory query results are cached for about 75 seconds to reduce database reads. Your 10-second Aerodrome collection interval remains unchanged.
+The website does **not** duplicate observations into another database. Small transient query results are cached in memory for about 75 seconds. While Traffic is open, all-time weekday/hour aggregates are revalidated every five minutes; stale results stay visible while a background refresh runs. The browser keeps only those derived chart aggregates locally so they can render immediately after navigation or reload. Raw observations are never copied to the browser or another database. Your 10-second Aerodrome collection interval remains unchanged.
 
 ### Definitions and caveats
 
@@ -160,7 +160,7 @@ The website does **not** duplicate observations into another database. Small tra
 
 **Retention:** the website obeys Aerodrome's configured retention and cannot recreate history that Aerodrome has already deleted. Make long-term backup/retention decisions separately. Periods before initial collection return no observations; they are not reconstructed from FR24/FlightAware.
 
-**Performance:** one analysis at a time, ≤14 s SQL safety timeout, ≤5 million hourly aircraft rows, ≤1,200 chart points. For multi-year data choose weekly/monthly/yearly grouping. No writes, VACUUM, migrations or indexes are applied to Aerodrome.
+**Performance:** one analysis at a time, ≤14 s SQL safety timeout, ≤5 million hourly aircraft rows, ≤1,200 chart points. All-time traffic pattern scans use indexed one-day windows and keep the last successful aggregate visible during refresh. For multi-year charts choose weekly/monthly/yearly grouping. No writes, VACUUM, migrations or indexes are applied to Aerodrome.
 
 ## Configuration
 
