@@ -1126,7 +1126,9 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
 
     minute_hours=minute_samples_by_utc_hour(start,end)
     last_seen={}
-    row_count=0
+    # The fast path is streaming and retains only per-aircraft session state,
+    # one local day's aircraft set and fixed-size averages. It therefore does
+    # not need the legacy five-million-row in-memory aggregation guard.
     rows=iter(_iter_pattern_rows(sql,params,from_hour-4*3600,until_hour))
     row=next(rows,None)
 
@@ -1146,9 +1148,6 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
     # Prime session continuity with the same four-hour lookback used by the
     # original all-history calculation. These rows never contribute metrics.
     while row is not None and int(row['hour_bucket']) < from_hour:
-        row_count+=1
-        if row_count>MAX_ROWS:
-            raise DataError('Too much data for one pattern request. Narrow the range.')
         remember_session(row)
         row=next(rows,None)
 
@@ -1197,9 +1196,6 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
         # Rows are ordered by (hour_bucket, icao). Process every row for this
         # hour before moving on, including hours with no observations.
         while row is not None and int(row['hour_bucket'])==ts:
-            row_count+=1
-            if row_count>MAX_ROWS:
-                raise DataError('Too much data for one pattern request. Narrow the range.')
             sighting_count=int(row['sighting_count'] or 0)
             session=remember_session(row)
             row=next(rows,None)
