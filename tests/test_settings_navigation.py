@@ -15,16 +15,18 @@ class SettingsNavigationTests(unittest.TestCase):
         for tab in ('network', 'readings', 'performance', 'healthchecks'):
             self.assertIn("settingsTabPanel('" + tab + "'", markup)
         self.assertIn("settingsTabsMarkup(serverStatusTabs,'server')", markup)
-        self.assertIn('id="flightDeckMonitor"', markup)
+        self.assertIn('id="appStoreAddForm"', app)
+        self.assertIn('id="appStoreEntries"', app)
+        self.assertIn("['appstore','Apps','App Store Monitoring']", app)
 
     def test_existing_settings_controls_remain_mounted(self):
         app = (ROOT / 'frontend/app.js').read_text(encoding='utf-8')
         for control in (
             'launcherEditor', 'excludedDaysEditor', 'databaseInfo', 'networkCurrent',
             'wifiControl', 'networkHistory', 'systemPanel', 'systemRange',
-            'performancePanel', 'savePerformanceSchedule', 'healthchecksFold',
+            'performancePanel', 'savePerformanceSchedule', 'hcDetails', 'hcRefresh',
             'checkUpdates', 'applyUpdate', 'rollbackUpdate',
-            'checkFlightDeckUpdate', 'settingsAdsbProviders', 'settingsSkyLink',
+            'appStoreAddForm', 'appStoreEntries', 'settingsAdsbProviders', 'settingsSkyLink',
             'settingsReferenceSources', 'settingsTrackerProviders', 'settingsAcarsProviders',
         ):
             self.assertIn(control, app)
@@ -41,6 +43,19 @@ class SettingsNavigationTests(unittest.TestCase):
         css = (ROOT / 'frontend/styles.css').read_text(encoding='utf-8')
         self.assertIn('.auth-box .setting-actions{flex-wrap:nowrap', css)
         self.assertIn('.auth-box .setting-actions>.btn{flex:1 1 0', css)
+
+    def test_short_settings_tabs_fit_without_horizontal_scrolling(self):
+        css = (ROOT / 'frontend/styles.css').read_text(encoding='utf-8')
+        app = (ROOT / 'frontend/app.js').read_text(encoding='utf-8')
+        self.assertIn('.settings-category-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}', css)
+        self.assertIn("['appstore','Apps','App Store Monitoring']", app)
+        self.assertIn("['healthchecks','Health','Health checks']", app)
+
+    def test_healthcheck_status_loads_directly_in_its_tab(self):
+        app = (ROOT / 'frontend/app.js').read_text(encoding='utf-8')
+        self.assertNotIn('healthchecksFold', app)
+        self.assertIn("if(!category&&id==='healthchecks')refreshHealthchecks()", app)
+        self.assertIn("serverStatusSection==='healthchecks')refreshHealthchecks()", app)
 
 
 if __name__ == '__main__':

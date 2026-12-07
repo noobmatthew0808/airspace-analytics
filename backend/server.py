@@ -228,7 +228,7 @@ class App(BaseHTTPRequestHandler):
 
     def alerts_post(self, path):
         """Same-origin, trusted-LAN-only control plane for personal alert rules."""
-        if path not in ('/api/preferences','/api/alerts/rule','/api/alerts/delete','/api/alerts/ntfy','/api/alerts/test','/api/alerts/receiver','/api/alerts/receiver/check','/api/alerts/flyitaly','/api/alerts/flyitaly/check','/api/alerts/adsblol','/api/alerts/adsblol/check','/api/alerts/adsbfi/check','/api/alerts/avioadsb','/api/alerts/avioadsb/check','/api/alerts/adsbiq','/api/alerts/adsbiq/check','/api/alerts/opensky','/api/alerts/opensky/check','/api/alerts/planetrack','/api/alerts/planetrack/check','/api/alerts/mapflights','/api/alerts/mapflights/check','/api/alerts/flyoverhead','/api/alerts/flyoverhead/check','/api/alerts/airplaneslive/check','/api/alerts/adsbhub/check','/api/acars/search','/api/acars/track','/api/acars/key','/api/acars/check','/api/acars/stop','/api/tracker/action','/api/tracker/key','/api/aircraft/skylink/key','/api/app-updates/check'):
+        if path not in ('/api/preferences','/api/alerts/rule','/api/alerts/delete','/api/alerts/ntfy','/api/alerts/test','/api/alerts/receiver','/api/alerts/receiver/check','/api/alerts/flyitaly','/api/alerts/flyitaly/check','/api/alerts/adsblol','/api/alerts/adsblol/check','/api/alerts/adsbfi/check','/api/alerts/avioadsb','/api/alerts/avioadsb/check','/api/alerts/adsbiq','/api/alerts/adsbiq/check','/api/alerts/opensky','/api/alerts/opensky/check','/api/alerts/planetrack','/api/alerts/planetrack/check','/api/alerts/mapflights','/api/alerts/mapflights/check','/api/alerts/flyoverhead','/api/alerts/flyoverhead/check','/api/alerts/airplaneslive/check','/api/alerts/adsbhub/check','/api/acars/search','/api/acars/track','/api/acars/key','/api/acars/check','/api/acars/stop','/api/tracker/action','/api/tracker/key','/api/aircraft/skylink/key','/api/app-updates/check','/api/app-updates/apps'):
             return self.send_json({'error':'Unknown endpoint'},404)
         origin=self.headers.get('Origin','')
         host=self.headers.get('Host','')
@@ -277,8 +277,11 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/alerts/ntfy':
             alerts.save_notifier(payload)
             return self.send_json({'ok':True})
+        if path=='/api/app-updates/apps':
+            return self.send_json(app_updates.save_apps(payload))
         if path=='/api/app-updates/check':
-            return self.send_json(app_updates.check_once())
+            return self.send_json(app_updates.check_once(
+                app_id=payload.get('app_id'),country=payload.get('country')))
         if path=='/api/alerts/adsbfi/check':
             return self.send_json(alerts.run_provider_test('adsbfi'))
         for provider in ('mapflights','flyoverhead'):
@@ -406,7 +409,7 @@ class App(BaseHTTPRequestHandler):
         if path=='/api/monitoring/wifi': return self.wifi_post()
         if path.startswith('/api/flights/'):
             return self.flights_post(path)
-        if path in ('/api/preferences','/api/aircraft/skylink/key','/api/app-updates/check') or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
+        if path in ('/api/preferences','/api/aircraft/skylink/key','/api/app-updates/check','/api/app-updates/apps') or path.startswith(('/api/alerts/','/api/acars/','/api/tracker/')):
             return self.alerts_post(path)
         if path not in ('/api/update/apply','/api/update/rollback'):
             return self.send_json({'error':'Unknown endpoint'},404)

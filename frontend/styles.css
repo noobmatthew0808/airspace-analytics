@@ -421,8 +421,10 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 
 /* Settings are grouped by task; monitoring tools use nested tabs. */
 .settings-workspace{display:grid;gap:11px;min-width:0}
-.settings-tabs{display:flex;align-items:center;gap:5px;min-width:0;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow-x:auto;scrollbar-width:thin}
-.settings-tab{flex:0 0 auto;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);padding:8px 12px;font-size:11px;font-weight:700;white-space:nowrap;cursor:pointer}
+.settings-tabs{display:grid;align-items:stretch;gap:5px;min-width:0;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:visible}
+.settings-category-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
+.settings-subtabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.settings-tab{width:100%;min-width:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);padding:8px 6px;font-size:11px;font-weight:700;white-space:nowrap;text-align:center;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
 .settings-tab:hover{color:var(--text);border-color:var(--line2)}
 .settings-tab[aria-selected=true]{background:var(--panel3);border-color:var(--line2);color:var(--aqua)}
 .settings-tab-panel{min-width:0}
@@ -442,15 +444,27 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .settings-monitor-card[open]>.settings-monitor-summary>svg{transform:rotate(90deg)}
 .settings-monitor-content{padding:0 12px 12px}
 .settings-monitor-content .auth-box{margin-top:0}
+.app-store-manager{display:grid;gap:10px;min-width:0}
+.app-store-add-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:9px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:11px}
+.app-store-add-form .field{min-width:0;margin:0}
+.app-store-add-form input{width:100%;min-width:0}
+.app-store-entry-list{display:grid;gap:9px;min-width:0}
+.app-store-entry-summary{min-width:0}
+.app-store-version{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.app-store-checked{margin:9px 0;overflow-wrap:anywhere}
+.app-store-release-notes{font-size:11px;line-height:1.55;white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0 13px;color:var(--text)}
+.app-store-entry-content .setting-actions{flex-wrap:wrap}
 .update-progress.is-complete{color:var(--aqua)}
 .api-settings-stack{display:grid;gap:9px}
 .api-settings-stack>div{min-width:0}
 .api-settings-stack .alert-config{margin:0}
 @media(max-width:700px){
  .settings-tabs{gap:3px;padding:4px}
- .settings-tab{padding:8px 10px;font-size:10px}
+ .settings-tab{padding:8px 4px;font-size:10px}
  .settings-subtabs{margin-top:11px}
  .settings-monitor-content{padding:0 8px 8px}
+ .app-store-add-form{grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px}
+ .app-store-add-form>.btn{padding:8px 9px;white-space:nowrap}
  .auth-box .setting-actions{flex-wrap:nowrap;gap:6px}
  .auth-box .setting-actions>.btn{flex:1 1 0;min-width:0;padding:8px 5px;gap:4px;font-size:10px;white-space:normal;line-height:1.25}
  .auth-box .setting-actions>.btn svg{width:13px;height:13px;flex:0 0 13px}

@@ -98,3 +98,11 @@ class TatThreeLinksTests(unittest.TestCase):
             self.assertEqual(settings.links(result['links']),result['links'])
             with self.assertRaisesRegex(ValueError,'Invalid shortcut URL'):
                 settings.links([dict(result['links'][1],thirdUrl='javascript:alert(1)')])
+
+    def test_local_third_button_is_validated_and_preserved(self):
+        row={'id':'fr24','name':'Flightradar24','group':'feeders','thirdLabel':'Feeder status',
+             'thirdPort':'1099','thirdPath':'/fr24/'}
+        self.assertEqual(settings.links([row])[0]['thirdPort'],'1099')
+        self.assertEqual(settings.links([row])[0]['thirdPath'],'/fr24/')
+        with self.assertRaisesRegex(ValueError,'Invalid shortcut port'):
+            settings.links([dict(row,thirdPort='70000')])

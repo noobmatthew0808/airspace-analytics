@@ -8,7 +8,7 @@ from . import alerts
 
 KEY='dashboard_preferences_v1'
 DEFAULT_DATE='2026-11-09'
-LINK_FIELDS=('id','name','group','sub','port','path','url','icon','brand','logoDomain','logoSrc','tone','extraLabel','extraUrl','extraPort','extraPath','thirdLabel','thirdUrl')
+LINK_FIELDS=('id','name','group','sub','port','path','url','icon','brand','logoDomain','logoSrc','tone','extraLabel','extraUrl','extraPort','extraPath','thirdLabel','thirdUrl','thirdPort','thirdPath')
 
 def dates(value):
     if not isinstance(value,list) or len(value)>64:raise ValueError('Invalid excluded dates')
@@ -31,7 +31,7 @@ def links(value):
             if row.get(k):
                 u=urlsplit(row[k])
                 if u.scheme not in ('http','https') or not u.hostname or u.username or u.password:raise ValueError('Invalid shortcut URL')
-        for k in ('port','extraPort'):
+        for k in ('port','extraPort','thirdPort'):
             if row.get(k) and (not row[k].isdigit() or not 1<=int(row[k])<=65535):raise ValueError('Invalid shortcut port')
         result.append(row)
     return result

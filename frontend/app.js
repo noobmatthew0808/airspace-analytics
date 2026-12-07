@@ -546,7 +546,7 @@ function branding(it){
 function launcherEntry(it,primary=false){
  const destination=primary?'/analytics#explore':hrefFor(it);
  const secondary=!primary&&it.extraLabel?hrefFor({url:it.extraUrl||'',port:it.extraPort||it.port,path:it.extraPath||'/' }):null;
- const third=!primary&&it.thirdLabel&&it.thirdUrl?hrefFor({url:it.thirdUrl}):null;
+ const third=!primary&&it.thirdLabel?hrefFor({url:it.thirdUrl||'',port:it.thirdPort||'',path:it.thirdPath||'/'}):null;
  return `<div class="launcher-card ${primary?'launcher-primary':''} ${!destination?'disabled':''}">
    <a class="launcher-card-main" ${destination?`href="${esc(destination)}" ${primary?'':'target="_blank" rel="noopener noreferrer"'}`:'aria-disabled="true"'}>
      ${branding(it)}<span class="launcher-link-text"><strong>${esc(it.name)}</strong><small>${esc(it.sub||'Open website')}</small></span><span class="launcher-link-arrow">${icon(primary?'chevron':'external',16)}</span>
@@ -1267,17 +1267,18 @@ function settingsRow(title,desc,body){return `<div class="settings-group"><div><
 function settingsLinks(){return `<p class="tiny muted">Tap a shortcut, paste the website address, then select Save changes. For a local app, use Local connection settings instead of a website address.</p><div class="shortcut-list" id="shortcutList">${getLinks().map((it,i)=>`<details class="shortcut-edit-row" data-linkindex="${i}"><summary class="shortcut-edit-summary"><span class="shortcut-edit-name">${esc(it.name)}</span><small class="muted">${it.group==='feeders'?'Feeder status':'View Stats'}</small>${icon('chevron',15)}</summary><div class="shortcut-edit-main">${field('Name',`<input class="link-name" value="${esc(it.name)}" maxlength="50">`)}${field('Group',`<select class="link-group">${opts([['stats','View Stats'],['feeders','Feeder Status']],it.group||'stats')}</select>`)}<div class="shortcut-url-field">${field('Main website address',`<input class="link-url" value="${esc(it.url||'')}" placeholder="https://…">`)}</div></div>
  <details class="shortcut-extras" ${!it.url&&it.port!==undefined?'open':''}><summary>Local connection and logo settings</summary><div class="shortcut-edit-main">${field('Local port',`<input class="link-port" value="${esc(it.port??'')}" placeholder="5173" inputmode="numeric">`)}${field('Local path',`<input class="link-path" value="${esc(it.path||'/')}" placeholder="/">`)}${field('Logo website',`<input class="link-logo-domain" value="${esc(it.logoDomain||'')}" placeholder="flightaware.com">`)}</div></details>
  <details class="shortcut-extras" ${it.extraLabel?'open':''}><summary>Optional second button (e.g. Map)</summary><div class="shortcut-edit-main">${field('Button label',`<input class="link-extra-label" value="${esc(it.extraLabel||'')}" placeholder="Feeder map">`)}<div class="shortcut-url-field">${field('Second website address',`<input class="link-extra-url" value="${esc(it.extraUrl||'')}" placeholder="https://…">`)}</div></div><details class="shortcut-extras" ${!it.extraUrl&&(it.extraPort||it.extraPath)?'open':''}><summary>Local second button settings</summary><div class="shortcut-edit-main">${field('Local port',`<input class="link-extra-port" value="${esc(it.extraPort||'')}" inputmode="numeric" placeholder="30053">`)}${field('Local path',`<input class="link-extra-path" value="${esc(it.extraPath||'/')}" placeholder="/map.html">`)}</div></details></details>
- <details class="shortcut-extras" ${it.thirdLabel?'open':''}><summary>Optional third button</summary><div class="shortcut-edit-main">${field('Button label',`<input class="link-third-label" value="${esc(it.thirdLabel||'')}" placeholder="MLAT feeder status">`)}<div class="shortcut-url-field">${field('Third website address',`<input class="link-third-url" value="${esc(it.thirdUrl||'')}" placeholder="https://…">`)}</div></div></details>
+ <details class="shortcut-extras" ${it.thirdLabel?'open':''}><summary>Optional third button</summary><div class="shortcut-edit-main">${field('Button label',`<input class="link-third-label" value="${esc(it.thirdLabel||'')}" placeholder="Feeder status">`)}<div class="shortcut-url-field">${field('Third website address',`<input class="link-third-url" value="${esc(it.thirdUrl||'')}" placeholder="https://…">`)}</div></div><details class="shortcut-extras" ${!it.thirdUrl&&(it.thirdPort||it.thirdPath)?'open':''}><summary>Local third button settings</summary><div class="shortcut-edit-main">${field('Local port',`<input class="link-third-port" value="${esc(it.thirdPort||'')}" inputmode="numeric" placeholder="1099">`)}${field('Local path',`<input class="link-third-path" value="${esc(it.thirdPath||'/')}" placeholder="/fr24/">`)}</div></details></details>
  <div class="shortcut-edit-actions"><span class="shortcut-save-status tiny muted" role="status"></span><button class="btn small primary" type="button" data-save-shortcuts>Save changes</button><button class="btn small" data-reorder="up" data-pos="${i}" title="Move up" ${i===0?'disabled':''}>↑</button><button class="btn small" data-reorder="down" data-pos="${i}" title="Move down" ${i===getLinks().length-1?'disabled':''}>↓</button><button class="btn small danger" data-remove="${i}" title="Remove shortcut">Remove</button></div></details>`).join('')}</div>
  <div class="setting-actions shortcut-actions"><button class="btn" id="addLink" type="button">${icon('plus',15)} Add link</button><button class="btn primary" id="saveLinks" type="button">Save links</button><button class="btn" id="restoreLinks" type="button">Restore defaults</button></div>`}
 function collectSettingsLinks(){const original=getLinks();return $$('[data-linkindex]').map(el=>{
  const idx=Number(el.dataset.linkindex),port=$('.link-port',el).value.trim(),path=$('.link-path',el).value.trim()||'/',url=$('.link-url',el).value.trim();
  const extraPort=$('.link-extra-port',el).value.trim(),extraUrl=$('.link-extra-url',el).value.trim(),logoDomain=$('.link-logo-domain',el).value.trim();
- for(const value of [port,extraPort])if(value&&(!/^\d{1,5}$/.test(value)||Number(value)<1||Number(value)>65535))throw Error('Port must be 1–65535');
+ const thirdPort=$('.link-third-port',el).value.trim(),thirdPath=$('.link-third-path',el).value.trim()||'/';
+ for(const value of [port,extraPort,thirdPort])if(value&&(!/^\d{1,5}$/.test(value)||Number(value)<1||Number(value)>65535))throw Error('Port must be 1–65535');
  const thirdUrl=$('.link-third-url',el).value.trim(),thirdLabel=$('.link-third-label',el).value.trim().slice(0,32);
  for(const value of [url,extraUrl,thirdUrl])if(value&&!/^https?:\/\//i.test(value))throw Error('URLs must begin with http:// or https://');
  if(logoDomain&&!/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(logoDomain))throw Error('Logo domain should look like flightaware.com');
- return {...original[idx],name:$('.link-name',el).value.trim().slice(0,50)||'New link',group:$('.link-group',el).value,sub:original[idx]?.sub||'Application shortcut',port,path,url,logoDomain,extraLabel:$('.link-extra-label',el).value.trim().slice(0,32),extraPort,extraUrl,thirdLabel,thirdUrl,extraPath:$('.link-extra-path',el).value.trim()||'/',icon:original[idx]?.icon||'external'};
+ return {...original[idx],name:$('.link-name',el).value.trim().slice(0,50)||'New link',group:$('.link-group',el).value,sub:original[idx]?.sub||'Application shortcut',port,path,url,logoDomain,extraLabel:$('.link-extra-label',el).value.trim().slice(0,32),extraPort,extraUrl,thirdLabel,thirdUrl,thirdPort,thirdPath,extraPath:$('.link-extra-path',el).value.trim()||'/',icon:original[idx]?.icon||'external'};
 })}
 // Suggestions use existing read-only daily analytics; never save anything without a click.
 function suggestedAverageExclusions(visitsSeries, observationSeries, firstRecordedDate, today, excluded=[]) {
@@ -1605,27 +1606,97 @@ function updateBox(){return `<div class="auth-box">
   <div class="tiny muted" id="updateProgress"></div>
  </div>`}
 
-function appUpdatesBox(){return `<div class="auth-box">
-   <div class="status-row" style="margin-bottom:9px"><i class="dot" id="flightDeckUpdateDot"></i><strong id="flightDeckUpdateHeading">Checking UK App Store…</strong></div>
-   <div class="tiny muted" id="flightDeckUpdateDetails">Automatic checks every 10 minutes · Uses existing Airspace ntfy notifications.</div>
-   <div class="setting-actions"><button class="btn" id="checkFlightDeckUpdate" type="button">${icon('refresh')} Check now</button><a class="btn" href="https://apps.apple.com/gb/app/flightdeck-flight-tracker/id6759628645" target="_blank" rel="noopener">Open App Store</a></div>
-   <div class="tiny muted" id="flightDeckUpdateNotes"></div>
+function appUpdatesBox(){return `<div class="app-store-manager">
+   <p class="tiny muted">Track up to 25 Apple App Store links. Checks run every 10 minutes; version changes use your existing ntfy topic.</p>
+   <form class="app-store-add-form" id="appStoreAddForm">
+    <label class="field"><span>App Store link</span><input id="appStoreLinkInput" type="url" inputmode="url" autocomplete="url" placeholder="https://apps.apple.com/gb/app/example/id123456789" required></label>
+    <button class="btn primary" type="submit">${icon('plus',15)} Add app</button>
+   </form>
+   <div id="appStoreFeedback" class="tiny muted" role="status" aria-live="polite"></div>
+   <div id="appStoreEntries" class="app-store-entry-list" aria-live="polite">${loading()}</div>
   </div>`}
 
-function showFlightDeckUpdate(d){
- const heading=$('#flightDeckUpdateHeading'),details=$('#flightDeckUpdateDetails'),dot=$('#flightDeckUpdateDot'),notes=$('#flightDeckUpdateNotes');
- if(!heading||!details||!dot||!notes)return;
- heading.textContent=d.error?'App Store check unavailable':'FlightDeck · Version '+(d.version||'—');
- dot.classList.toggle('good',!!d.version&&!d.error);dot.classList.toggle('bad',!!d.error);
- const checked=d.checked_at?new Date(d.checked_at*1000).toLocaleString('en-GB',{hour12:false}):'Not checked yet';
- details.textContent=(d.error?d.error:'Last checked '+checked)+' · Automatic checks every 10 minutes · Existing ntfy topic';
- notes.textContent=d.release_notes||'No release notes supplied by Apple.';
+let appStoreOpenKeys=new Set();
+let appStoreTracked=[];
+function appStoreKey(app){return String(app.country||'gb').toLowerCase()+':'+String(app.app_id||'')}
+function appStoreCard(app){
+ const key=appStoreKey(app),name=app.app||app.label||'App Store app';
+ const checked=app.checked_at?new Date(app.checked_at*1000).toLocaleString('en-GB',{hour12:false}):'Not checked yet';
+ const failed=!!app.error&&!!app.checked_at;
+ const state=failed?(app.version?'Last check failed':'Check unavailable'):app.version?'Version '+app.version:'Not checked yet';
+ const tone=failed?'warn':app.version?'aqua':'';
+ const release=app.release_notes||'No release notes supplied by Apple.';
+ return `<details class="foldout settings-monitor-card app-store-entry" data-app-store-card="${esc(key)}" ${appStoreOpenKeys.has(key)?'open':''}>
+  <summary class="settings-monitor-summary"><span><strong>${esc(name)}</strong><small>${esc(state)}</small></span>${icon('chevron',17)}</summary>
+  <div class="settings-monitor-content"><div class="auth-box app-store-entry-content">
+   <div class="app-store-version"><span class="chip ${tone}">${esc(failed?'Check unavailable':app.version?'Current version':'Not checked')}</span>${app.version?`<strong>Version ${esc(app.version)}</strong>`:''}</div>
+   <p class="tiny muted app-store-checked">${esc(app.error||('Last checked '+checked))}</p>
+   <div class="app-store-release-notes">${esc(release)}</div>
+   <div class="setting-actions"><button class="btn app-store-check" type="button" data-app-check="${esc(key)}">${icon('refresh',15)} Check now</button><a class="btn" href="${esc(app.url||'')}" target="_blank" rel="noopener noreferrer">Open App Store</a><button class="btn danger app-store-remove" type="button" data-app-remove="${esc(key)}">Remove</button></div>
+  </div></div>
+ </details>`;
+}
+function renderAppStoreUpdates(data){
+ const target=$('#appStoreEntries');if(!target)return;
+ const current=[...target.querySelectorAll('[data-app-store-card][open]')].map(el=>el.dataset.appStoreCard);
+ for(const key of current)appStoreOpenKeys.add(key);
+ appStoreTracked=Array.isArray(data?.apps)?data.apps.map(app=>({app_id:String(app.app_id),country:String(app.country||'gb').toLowerCase(),url:app.url,label:app.app||app.label||''})):[];
+ target.innerHTML=appStoreTracked.length?data.apps.map(appStoreCard).join(''):'<div class="auth-box tiny muted">No App Store links are being monitored. Add one above to get started.</div>';
+ target.querySelectorAll('[data-app-store-card]').forEach(el=>el.addEventListener('toggle',()=>{
+  if(el.open)appStoreOpenKeys.add(el.dataset.appStoreCard);else appStoreOpenKeys.delete(el.dataset.appStoreCard);
+ }));
+}
+async function refreshAppStoreUpdates(){
+ try{renderAppStoreUpdates(await api('/api/app-updates'))}
+ catch(e){const target=$('#appStoreEntries');if(target)target.innerHTML='<p class="notice error-note">'+esc(e.message||'App Store monitor unavailable')+'</p>'}
+}
+async function postAppStore(path,payload){
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)});
+ const data=await response.json();if(!response.ok)throw Error(data.error||'App Store update failed');return data;
+}
+function parseAppStoreLink(value){
+ let url;try{url=new URL(value)}catch{throw Error('Paste a valid Apple App Store link')}
+ if(url.protocol!=='https:'||url.hostname!=='apps.apple.com')throw Error('Use a link from apps.apple.com');
+ const match=url.pathname.match(/\/id(\d{5,20})(?:$|\/)/i);if(!match)throw Error('The link must include its numeric App Store app ID');
+ const parts=url.pathname.split('/').filter(Boolean),country=parts[0]&&/^[a-z]{2}$/i.test(parts[0])?parts[0].toLowerCase():'gb';
+ return {app_id:match[1],country,url:`https://apps.apple.com/${country}/app/id${match[1]}`};
+}
+function bindAppStoreControls(){
+ const form=$('#appStoreAddForm'),entries=$('#appStoreEntries');if(!form||!entries)return;
+ const feedback=message=>{const target=$('#appStoreFeedback');if(target)target.textContent=message||''};
+ form.onsubmit=async event=>{
+  event.preventDefault();const input=$('#appStoreLinkInput'),button=form.querySelector('button[type="submit"]');
+  try{
+   const app=parseAppStoreLink(input.value.trim()),key=appStoreKey(app);
+   if(appStoreTracked.some(item=>appStoreKey(item)===key))throw Error('That app is already being monitored');
+   button.disabled=true;feedback('Saving App Store link…');
+   const saved=await postAppStore('/api/app-updates/apps',{apps:[...appStoreTracked,app]});
+   renderAppStoreUpdates(saved);input.value='';feedback('Link added. Checking Apple…');
+   const checked=await postAppStore('/api/app-updates/check',{app_id:app.app_id,country:app.country});
+   renderAppStoreUpdates(checked);feedback('App Store link added and checked.');
+  }catch(e){feedback(e.message||'App Store link could not be added')}
+  finally{button.disabled=false}
+ };
+ entries.onclick=async event=>{
+  const check=event.target.closest('[data-app-check]'),remove=event.target.closest('[data-app-remove]');
+  if(check){
+   const [country,appId]=check.dataset.appCheck.split(':');check.disabled=true;feedback('Checking Apple App Store…');
+   try{renderAppStoreUpdates(await postAppStore('/api/app-updates/check',{app_id:appId,country}));feedback('App Store check complete.')}
+   catch(e){feedback(e.message||'App Store check failed')}
+   finally{check.disabled=false}
+   return;
+  }
+  if(remove){
+   const key=remove.dataset.appRemove;remove.disabled=true;
+   try{const saved=await postAppStore('/api/app-updates/apps',{apps:appStoreTracked.filter(app=>appStoreKey(app)!==key)});appStoreOpenKeys.delete(key);renderAppStoreUpdates(saved);feedback('App removed from monitoring.')}
+   catch(e){feedback(e.message||'App could not be removed');remove.disabled=false}
+  }
+ };
 }
 
 function monitoringBox(){
- return '<details class="foldout" id="healthchecksFold"><summary><span>'+icon('activity',17)+' View Healthchecks.io status and downtime</span>'+icon('chevron',17)+'</summary>'+
-  '<div class="hc-wrapper"><div class="hc-toolbar"><span class="tiny muted" id="hcCheckedAt">Open to load checks</span><button type="button" class="btn small" id="hcRefresh">'+icon('refresh',14)+' Refresh</button></div>'+
-  '<div id="hcDetails" aria-live="polite"><p class="tiny muted">Open to load the two monitors.</p></div></div></details>';
+ return '<div class="hc-wrapper"><div class="hc-toolbar"><span class="tiny muted" id="hcCheckedAt">Loading health checks…</span><button type="button" class="btn small" id="hcRefresh">'+icon('refresh',14)+' Refresh</button></div>'+
+  '<div id="hcDetails" aria-live="polite"><p class="tiny muted">Loading health checks…</p></div></div>';
 }
 function hcDate(iso){
  if(!iso)return 'Not recorded';
@@ -1669,14 +1740,14 @@ function hcCheckCard(c){
 }
 let hcRequestActive=false;
 async function refreshHealthchecks(force=false){
- const fold=$('#healthchecksFold'),container=$('#hcDetails');
- if(!fold?.open||!container||hcRequestActive)return;
+ const container=$('#hcDetails');
+ if(!container||hcRequestActive)return;
  hcRequestActive=true;
  const expandedChecks=new Set([...container.querySelectorAll('details.hc-check[open]')].map(el=>el.dataset.hcName));
  if(force)container.innerHTML=loading('Refreshing monitoring history…');
  try{
   const d=await api('/api/monitoring/healthchecks',force?{refresh:1}:{});
-  if(currentPage!=='settings'||!$('#healthchecksFold')?.open)return;
+  if(currentPage!=='settings'||settingsSection!=='server'||serverStatusSection!=='healthchecks')return;
   const target=$('#hcDetails');
   if(!target)return;
   target.innerHTML=d.error?'<p class="notice error-note">'+esc(d.error)+'</p>':
@@ -1684,21 +1755,21 @@ async function refreshHealthchecks(force=false){
   for(const el of target.querySelectorAll('details.hc-check')){if(expandedChecks.has(el.dataset.hcName))el.open=true}
   if($('#hcCheckedAt'))$('#hcCheckedAt').textContent='Last checked: '+hcDate(d.checked_at);
  }catch(e){
-  if($('#hcDetails')&&$('#healthchecksFold')?.open)$('#hcDetails').innerHTML='<p class="notice error-note">'+esc(e.message||'Monitoring unavailable')+'</p>';
+  if($('#hcDetails')&&currentPage==='settings'&&settingsSection==='server'&&serverStatusSection==='healthchecks')$('#hcDetails').innerHTML='<p class="notice error-note">'+esc(e.message||'Monitoring unavailable')+'</p>';
  }finally{hcRequestActive=false}
 }
 
-const settingsCategories=[['overview','Overview'],['apis','APIs'],['server','Server Status'],['updates','Website Updates'],['appstore','App Store Monitoring']];
-const serverStatusTabs=[['network','Network'],['readings','Live readings'],['performance','Performance & Cooling'],['healthchecks','Health checks']];
+const settingsCategories=[['overview','Overview','Overview'],['apis','APIs','APIs'],['server','Server','Server Status'],['updates','Updates','Website Updates'],['appstore','Apps','App Store Monitoring']];
+const serverStatusTabs=[['network','Network','Network'],['readings','Live','Live readings'],['performance','Cooling','Performance & Cooling'],['healthchecks','Health','Health checks']];
 function settingsTabsMarkup(items,kind){
  const selected=kind==='category'?settingsSection:serverStatusSection;
  const attr=kind==='category'?'data-settings-category':'data-server-tab';
  const cls=kind==='category'?'settings-category-tab':'server-status-tab';
  const label=kind==='category'?'Settings sections':'Server status sections';
  const prefix=kind==='category'?'settings-panel-':'server-panel-';
- return '<div class="settings-tabs '+(kind==='server'?'settings-subtabs':'')+'" role="tablist" aria-label="'+label+'">'+items.map(([id,text])=>{
+ return '<div class="settings-tabs '+(kind==='server'?'settings-subtabs':'settings-category-tabs')+'" role="tablist" aria-label="'+label+'">'+items.map(([id,text,fullText])=>{
   const active=selected===id;
-  return '<button type="button" class="settings-tab '+cls+'" '+attr+'="'+id+'" role="tab" aria-selected="'+active+'" aria-controls="'+prefix+id+'" tabindex="'+(active?'0':'-1')+'">'+text+'</button>';
+  return '<button type="button" class="settings-tab '+cls+'" '+attr+'="'+id+'" role="tab" aria-label="'+esc(fullText||text)+'" title="'+esc(fullText||text)+'" aria-selected="'+active+'" aria-controls="'+prefix+id+'" tabindex="'+(active?'0':'-1')+'">'+text+'</button>';
  }).join('')+'</div>';
 }
 function settingsTabPanel(id,body,kind='category'){
@@ -1722,8 +1793,7 @@ function settingsMarkup(){
   settingsTabPanel('healthchecks',settingsRow('Health checks','Website uptime and recorded downtime',monitoringBox()),'server');
  const updates='<div class="settings-panel-heading"><h2>Website Updates</h2><p>Check the GitHub version, install updates, or restore the previous version.</p></div>'+
   settingsRow('GitHub updates','Airspace Analytics website',updateBox());
- const appstore='<div class="settings-panel-heading"><h2>App Store Monitoring</h2><p>App versions and release notifications.</p></div>'+
-  '<details class="foldout settings-monitor-card" id="flightDeckMonitor"><summary class="settings-monitor-summary"><span><strong>FlightDeck</strong><small>UK App Store version and release notifications</small></span>'+icon('chevron',17)+'</summary><div class="settings-monitor-content">'+appUpdatesBox()+'</div></details>';
+ const appstore='<div class="settings-panel-heading"><h2>App Store Monitoring</h2><p>Track App Store versions and release notifications.</p></div>'+appUpdatesBox();
  return title('','Settings','Manage APIs, server health, and website updates.')+
   '<div class="settings-workspace"><div id="sharedSettingsFeedback" role="status" class="muted tiny">'+(sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):'')+'</div>'+
   settingsTabsMarkup(settingsCategories,'category')+
@@ -1739,6 +1809,8 @@ function bindSettingsTabs(){
   const panelAttr=category?'data-settings-panel':'data-server-panel';
   $$('['+buttonAttr+']').forEach(button=>{const active=button.getAttribute(buttonAttr)===id;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1});
   $$('['+panelAttr+']').forEach(panel=>{panel.hidden=panel.getAttribute(panelAttr)!==id});
+  if(category&&id==='appstore')refreshAppStoreUpdates();
+  if(!category&&id==='healthchecks')refreshHealthchecks();
  };
  $$('[data-settings-category]').forEach(button=>button.onclick=()=>activate('category',button.dataset.settingsCategory));
  $$('[data-server-tab]').forEach(button=>button.onclick=()=>activate('server',button.dataset.serverTab));
@@ -1763,16 +1835,8 @@ async function renderSettings(){const rid=++renderId;
  mountSettingsProviders($('#settingsAdsbProviders'));mountSkyLinkSettings($('#settingsSkyLink'));mountReferenceSources($('#settingsReferenceSources'));mountAcarsSettings($('#settingsAcarsProviders'));mountTrackerSettings($('#settingsTrackerProviders'));
  $('#launcherEditor').ontoggle=()=>{launcherEditorExpanded=$('#launcherEditor').open};
  bindExclusionPanel();
- $('#healthchecksFold').addEventListener('toggle',()=>{if($('#healthchecksFold').open)refreshHealthchecks()});
  $('#hcRefresh').onclick=()=>refreshHealthchecks(true);
-
- $('#checkFlightDeckUpdate').onclick=async()=>{
-  const btn=$('#checkFlightDeckUpdate');btn.disabled=true;$('#flightDeckUpdateDetails').textContent='Checking the UK App Store…';
-  try{const response=await fetch('/api/app-updates/check',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});const d=await response.json();if(!response.ok)throw Error(d.error||'App Store check failed');showFlightDeckUpdate(d);}
-  catch(e){$('#flightDeckUpdateDetails').textContent=e.message||'App Store check failed';}
-  finally{btn.disabled=false;}
- };
- api('/api/app-updates').then(showFlightDeckUpdate).catch(e=>{if($('#flightDeckUpdateDetails'))$('#flightDeckUpdateDetails').textContent=e.message||'App Store monitor unavailable'});
+ bindAppStoreControls();
 
  $$('.shortcut-edit-row').forEach(row=>row.addEventListener('toggle',()=>{if(row.open)$$('.shortcut-edit-row').forEach(other=>{if(other!==row)other.open=false});}));
  function settingsError(e){const area=$('#sharedSettingsFeedback');if(area){area.textContent=e.message||String(e);area.className='notice error-note'}}
@@ -1830,5 +1894,5 @@ async function loadPage(){stopLiveTerminal();stopFlightsPage();stopAcarsPage();s
  }catch(e){if(currentPage===page)$('#page').innerHTML=safeError(e)}
 }
 async function refreshStatus(){try{const h=await api('/api/health');setStatus(h)}catch{setStatus(null)}}
-function boot(){shell();window.addEventListener('hashchange',loadPage);loadPage();refreshStatus();api('/api/config').then(d=>$$('.versionValue').forEach(x=>x.textContent='v'+d.version)).catch(()=>{});activeTimer=setInterval(()=>{refreshStatus();checkTodayRollover();if(currentPage==='settings'&&$('#healthchecksFold')?.open)refreshHealthchecks()},60000);setInterval(syncExclusionPanel,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkTodayRollover();syncExclusionPanel()}})}
+function boot(){shell();window.addEventListener('hashchange',loadPage);loadPage();refreshStatus();api('/api/config').then(d=>$$('.versionValue').forEach(x=>x.textContent='v'+d.version)).catch(()=>{});activeTimer=setInterval(()=>{refreshStatus();checkTodayRollover();if(currentPage==='settings'&&settingsSection==='server'&&serverStatusSection==='healthchecks')refreshHealthchecks();if(currentPage==='settings'&&settingsSection==='appstore')refreshAppStoreUpdates()},60000);setInterval(syncExclusionPanel,15000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){checkTodayRollover();syncExclusionPanel()}})}
 boot();
