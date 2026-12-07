@@ -1,3 +1,10 @@
+# v1.10.73 — Stream and optimise all-time Traffic patterns
+
+- Use the existing `sightings_hourly(hour_bucket, icao)` index for the normal unfiltered weekday/hour averages. Avoid joining every historic row to `seen_aircraft` or `route_cache` when those metadata fields are not used.
+- Read hourly history in contiguous, bounded time windows and carry aircraft-session state across window boundaries. Stream hour/day aggregates so memory use no longer grows with a set for every aircraft-hour and every calendar day.
+- Aggregate minute coverage in bounded windows too, combining split-hour totals without changing partial-day eligibility.
+- Preserve the existing Traffic UI, metrics, session-gap/callsign rules, exclusions, London timezone handling, and filtered airline/category behaviour. Add equivalence, chunk-boundary, coverage and SQLite query-plan regression tests. Aerodrome remains read-only.
+
 # v1.10.72 — Faster Traffic analytics queries
 
 - Replace the unnecessary full-table `GROUP BY` over Aerodrome's callsign-keyed `route_cache` with a direct indexed join on its primary key. Preserve airline/operator enrichment and filtering while avoiding a full route-cache scan and temporary grouping for both the main Traffic chart and all-time pattern summaries.
