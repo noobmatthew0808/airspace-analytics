@@ -246,6 +246,55 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         self.assertEqual(calculate.call_count,1)
         data._CACHE.clear()
 
+    def test_expired_all_time_patterns_serve_last_good_snapshot_and_refresh_async(self):
+        data._CACHE.clear()
+        args={'period':'all','metric':'flights','exclude_days':'2026-11-09'}
+        start,end,_=data.resolve_period(args)
+        filters=data.validate_filters(args)
+        excluded=data.excluded_dates_from_args(args['exclude_days'])
+        key=('patterns',start//60,0,'flights',tuple(sorted(filters.items())),tuple(sorted(excluded)))
+        snapshot={'weekday':[{'key':'0','value':12.5}],'hourly':[]}
+        data._CACHE[key]=(data.monotonic()-data.ALL_TIME_PATTERN_CACHE_SECONDS-1,snapshot)
+        try:
+            with patch.object(data,'_schedule_pattern_refresh') as refresh:
+                result=data.patterns(args)
+            self.assertTrue(result['_cache_stale'])
+            self.assertEqual(result['weekday'],snapshot['weekday'])
+            refresh.assert_called_once_with(key,start,end,'flights',filters,excluded)
+        finally:
+            data._CACHE.clear()
+
+    def test_background_pattern_refresh_replaces_snapshot(self):
+        data._CACHE.clear()
+        args={'period':'all','metric':'flights','exclude_days':'2026-11-09'}
+        start,end,_=data.resolve_period(args)
+        filters=data.validate_filters(args)
+        excluded=data.excluded_dates_from_args(args['exclude_days'])
+        key=('patterns',start//60,0,'flights',tuple(sorted(filters.items())),tuple(sorted(excluded)))
+        fresh={'weekday':[{'key':'0','value':14.0}],'hourly':[]}
+        try:
+            with patch.object(data,'_patterns_uncached',return_value=fresh) as calculate:
+                self.assertTrue(data._refresh_pattern_cache(key,start,end,'flights',filters,excluded))
+            calculate.assert_called_once_with(start,end,'flights',filters,excluded)
+            self.assertIs(data._take_cached(key,data.ALL_TIME_PATTERN_CACHE_SECONDS),fresh)
+        finally:
+            data._CACHE.clear()
+
+    def test_pattern_warmup_runs_after_startup_delay(self):
+        data._WARMUP_STARTED=False
+        try:
+            with patch.object(data,'sleep') as wait, \
+                 patch('threading.Thread') as thread, \
+                 patch.object(data,'_schedule_default_pattern_refresh') as refresh:
+                data.start_warmup()
+                worker=thread.call_args.kwargs['target']
+                worker()
+            wait.assert_called_once_with(8)
+            refresh.assert_called_once()
+            self.assertEqual(data.ALL_TIME_PATTERN_CACHE_SECONDS,300)
+        finally:
+            data._WARMUP_STARTED=False
+
     def test_traffic_cache_warmup_is_idempotent_and_nonblocking(self):
         data._WARMUP_STARTED=False
         with patch.object(threading,'Thread') as thread:

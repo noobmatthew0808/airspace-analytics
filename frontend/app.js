@@ -967,17 +967,47 @@ function latestSelection(a,scope){
  }
  return {period:'custom',start:start+'T00:00',end:end+'T00:00'};
 }
-let patternsRequestId=0;
+const patternSnapshotPrefix='airspace-analytics-patterns-cache-v1:';
+const patternRefreshInterval=300000;
+let patternsRequestId=0,patternRefreshTimer=0;
+function patternFilters(){return {metric:state.metric,category:state.filtersEnabled?state.category:'all',type:state.filtersEnabled?state.type:'all',airline:state.filtersEnabled?state.airline:'all',icao:state.filtersEnabled?state.icao:'all'}}
+function patternSnapshotKey(filters,excluded){return patternSnapshotPrefix+encodeURIComponent(JSON.stringify({filters,excluded}))}
+function readPatternSnapshot(key){try{const value=JSON.parse(localStorage.getItem(key));return value&&Array.isArray(value.weekday)&&Array.isArray(value.hourly)?value:null}catch{return null}}
+function renderPatternStats(all){
+ $('#weekdayPattern').innerHTML=renderWeekBars(all.weekday,true);
+ $('#hourPattern').innerHTML=renderChart(all.hourly,'bar',{height:230,everyHour:true,axisGroup:'hour_of_day'});
+ hookChart($('#hourPattern'),all.hourly,'hour_of_day',false);
+}
+function restorePatternSnapshot(filters){
+ const key=patternSnapshotKey(filters,excludedAverageDays()),saved=readPatternSnapshot(key);
+ if(saved){renderPatternStats(saved);const status=$('#patternFreshness');if(status)status.textContent='· cached · updating'}
+ return saved;
+}
 async function fillPatterns(rid,a){
  const run=++patternsRequestId;
- const metric=state.metric;
- const filters={metric,category:state.filtersEnabled?state.category:'all',type:state.filtersEnabled?state.type:'all',airline:state.filtersEnabled?state.airline:'all',icao:state.filtersEnabled?state.icao:'all'};
+ const filters=patternFilters(),excluded=excludedAverageDays(),cacheKey=patternSnapshotKey(filters,excluded);
  const renderStats=async()=>{
-   const all=await api('/api/patterns',{...filters,period:'all',exclude_days:excludedAverageDays().join(',')});
-   if(rid!==renderId||run!==patternsRequestId)return;
-   $('#weekdayPattern').innerHTML=renderWeekBars(all.weekday,true);
-   $('#hourPattern').innerHTML=renderChart(all.hourly,'bar',{height:230,everyHour:true,axisGroup:'hour_of_day'});
-   hookChart($('#hourPattern'),all.hourly,'hour_of_day',false);
+   let hasData=!!readPatternSnapshot(cacheKey);
+   const schedule=delay=>{if(patternRefreshTimer)clearTimeout(patternRefreshTimer);patternRefreshTimer=setTimeout(()=>{patternRefreshTimer=0;renderStats().catch(()=>{})},delay)};
+   if(rid!==renderId||run!==patternsRequestId||currentPage!=='explore')return;
+   try{
+    const all=await api('/api/patterns',{...filters,period:'all',exclude_days:excluded.join(',')});
+    if(rid!==renderId||run!==patternsRequestId)return;
+    if(all._cache_stale===true){
+     if(!hasData){renderPatternStats(all);hasData=true}
+     const status=$('#patternFreshness');if(status)status.textContent='· cached · updating';
+     schedule(30000);return;
+    }
+    renderPatternStats(all);hasData=true;
+    try{localStorage.setItem(cacheKey,JSON.stringify({savedAt:Date.now(),weekday:all.weekday,hourly:all.hourly}))}catch{}
+    const status=$('#patternFreshness');if(status)status.textContent='· all time';
+    schedule(patternRefreshInterval);
+   }catch(error){
+    if(rid!==renderId||run!==patternsRequestId)return;
+    if(hasData){const status=$('#patternFreshness');if(status)status.textContent='· cached · retrying'}
+    schedule(30000);
+    if(!hasData)throw error;
+   }
  };
  const renderCalendar=async()=>{
    // When the timeline is zoomed to a calendar year/month, follow that selection.
@@ -1024,6 +1054,7 @@ async function fillPatterns(rid,a){
      graph.setAttribute('aria-expanded',String(open));
    };
  };
+ if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
  const results=await Promise.allSettled([renderStats(),renderCalendar()]);
  if(rid!==renderId||run!==patternsRequestId)return;
  if(results[0].status==='rejected'){
@@ -1049,7 +1080,9 @@ async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyF
  <details class="foldout" id="breakdownDetails" open><summary><span>${icon('layers',18)} Breakdowns <small>Category · aircraft type · operator</small></span>${icon('chevron',17)}</summary><div class="breakdown-head"><button class="btn small" id="breakdownVizSwitch" type="button">${state.typeViz==='pie'?'Show bars':'Show pies'}</button></div>
  <div class="grid-three breakdown-grid"><div class="panel"><h3 class="panel-title">Aviation category</h3><div id="categoryDonut">${loading()}</div></div><div class="panel"><h3 class="panel-title">Aircraft types</h3><div id="typeBars">${loading()}</div></div><div class="panel"><select id="operatorScope" class="breakdown-scope" aria-label="Operator breakdown">${opts([['airline','Airlines · commercial'],['operator','Operators · all']],state.operatorScope||'airline')}</select><div id="airlineBars">${loading()}</div></div></div></details>
  <div class="panel pattern-section"><div class="panel-top"><h3 class="panel-title">Activity calendar</h3></div><div id="heatmapRange" class="muted tiny"></div><div id="heatmap">${loading()}</div></div>
- <div class="pattern-subgrid"><div class="panel"><h3 class="panel-title">Average by weekday <small class="muted">· all time</small></h3><div id="weekdayPattern">${loading()}</div></div><div class="panel"><h3 class="panel-title">Average by hour <small class="muted">· all time</small></h3><div id="hourPattern">${loading()}</div></div></div>`;
+ <div class="pattern-subgrid"><div class="panel"><h3 class="panel-title">Average by weekday <small class="muted" id="patternFreshness" aria-live="polite">· all time</small></h3><div id="weekdayPattern">${loading()}</div></div><div class="panel"><h3 class="panel-title">Average by hour <small class="muted">· all time</small></h3><div id="hourPattern">${loading()}</div></div></div>`;
+ if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
+ restorePatternSnapshot(patternFilters());
  initControls(()=>{if(state.filtersEnabled){followingToday=false;zoomHistory.length=0;renderExplore()}},false);populateFilters();
  $$('[data-metric]').forEach(b=>b.onclick=()=>{state.metric=b.dataset.metric;persist();renderExplore()});
  $('#filtersToggle').onclick=()=>{followingToday=false;state.filtersEnabled=!state.filtersEnabled;if(!state.filtersEnabled)resetTimeline();persist();renderExplore();};

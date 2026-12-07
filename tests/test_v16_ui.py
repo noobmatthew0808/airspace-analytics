@@ -20,7 +20,8 @@ class TestTrafficUI(unittest.TestCase):
 
  def test_all_time_averages_and_heatmap(self):
   js=(ROOT/'frontend/app.js').read_text()
-  for name in ("period:'all',exclude_days:excludedAverageDays().join(',')",
+  for name in ("period:'all',exclude_days:excluded.join(',')",
+               "const filters=patternFilters(),excluded=excludedAverageDays()",
                "$$('[data-heat-month]'","window.AirspaceCalendar.render",
                "function periodHeading(data)","const m=(previous[0]+pt[0])/2"):
    self.assertIn(name,js)

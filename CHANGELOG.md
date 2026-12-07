@@ -1,3 +1,10 @@
+# v1.10.74 — Keep Traffic patterns available during refresh
+
+- Read all-time hourly history in one-day indexed windows, retaining the existing aircraft-session continuity and recorded-coverage calculations while reducing per-query timeout risk.
+- Revalidate the all-time aggregate every five minutes while Traffic is open. Once a five-minute snapshot expires, serve the last successful result while one background refresh runs; failed refreshes preserve that result for retry.
+- Keep the last successfully rendered weekday/hour aggregates in browser storage so Traffic can draw them immediately after navigation or reload, then revalidate and replace them when fresh data arrives. No raw observations are copied or persisted.
+- Preserve Traffic metrics, filters, exclusions, calculations, chart controls and layout; add regression coverage for stale responses, refresh cadence and browser snapshots.
+
 # v1.10.73 — Stream and optimise all-time Traffic patterns
 
 - Use the existing `sightings_hourly(hour_bucket, icao)` index for the normal unfiltered weekday/hour averages. Avoid joining every historic row to `seen_aircraft` or `route_cache` when those metadata fields are not used.
