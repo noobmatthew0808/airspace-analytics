@@ -72,6 +72,33 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         self.assertEqual(len(x['weekday']),7)
         self.assertEqual(len(x['hourly']),24)
 
+    def test_route_cache_join_uses_callsign_primary_key(self):
+        sql = f'''EXPLAIN QUERY PLAN
+            SELECT h.icao, r.airline
+            FROM sightings_hourly h
+            {data._ROUTE_CACHE_JOIN}
+            WHERE h.hour_bucket >= ? AND h.hour_bucket < ?
+            ORDER BY h.hour_bucket, h.icao'''
+        with closing(data.connection()) as db:
+            plan = [row[3] for row in db.execute(sql, (0, 2**31-1))]
+        self.assertTrue(
+            any('SEARCH r USING' in item and 'callsign=?' in item for item in plan),
+            plan)
+        self.assertFalse(any('USE TEMP B-TREE FOR GROUP BY' in item for item in plan), plan)
+
+    def test_unfiltered_patterns_skip_route_cache_lookup(self):
+        start, end, _ = data.resolve_period({'period':'last_7d'})
+        with patch.object(data, '_ROUTE_CACHE_JOIN',
+                          'LEFT JOIN missing_route_cache r ON r.callsign=h.callsign'):
+            result = data._patterns_uncached(
+                start, end, 'observations', data.validate_filters({}), frozenset())
+        self.assertEqual(len(result['weekday']), 7)
+        self.assertEqual(len(result['hourly']), 24)
+
+    def test_patterns_preserve_airline_filter_with_direct_route_join(self):
+        result = data.patterns({'period':'last_7d','metric':'observations','airline':'easyJet'})
+        self.assertTrue(any(item['samples'] > 0 and item['value'] > 0 for item in result['weekday']))
+
     def test_compare_with_numeric_timestamps(self):
         for preset in ['today','this_week','this_month','this_year','last_7d']:
             x=data.compare({'period':preset,'metric':'aircraft','bucket':'day','offset':'2'})

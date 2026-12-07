@@ -1,3 +1,8 @@
+# v1.10.72 — Faster Traffic analytics queries
+
+- Replace the unnecessary full-table `GROUP BY` over Aerodrome's callsign-keyed `route_cache` with a direct indexed join on its primary key. Preserve airline/operator enrichment and filtering while avoiding a full route-cache scan and temporary grouping for both the main Traffic chart and all-time pattern summaries.
+- Add query-plan regression coverage to require indexed callsign lookup and retain airline-filter correctness. No Aerodrome schema or data changes; no unrelated pages or services changed.
+
 # v1.10.71 — Repair performance controls and speed up Traffic
 
 - Fix incorrectly escaped Bash parameter expansions in both root-owned performance helper scripts; add end-to-end shell tests for silent/maximum actions, request validation and result reporting.
