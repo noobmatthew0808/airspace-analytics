@@ -1063,7 +1063,182 @@ def start_warmup() -> None:
     Thread(target=worker,name='traffic-pattern-cache-warmup',daemon=True).start()
 
 
+def _iter_pattern_rows(sql, params, from_hour, until_hour):
+    """Yield hourly rows from short, indexed time windows.
+
+    The connection is read-only. Each SQL statement has its own safety
+    deadline, and the cursor is fully consumed before advancing to the next
+    contiguous window. Row order is stable across chunks, so session state can
+    be carried through the complete history without a giant SQL statement.
+    """
+    with closing(connection()) as db:
+        chunk_start = from_hour
+        while chunk_start < until_hour:
+            chunk_end = min(chunk_start + _PATTERN_QUERY_CHUNK_SECONDS, until_hour)
+            deadline = monotonic() + 14.0
+            db.set_progress_handler(
+                lambda deadline=deadline: 1 if monotonic() > deadline else 0,
+                15000)
+            try:
+                cursor = db.execute(sql, (chunk_start, chunk_end, *params))
+                for row in cursor:
+                    yield row
+            except sqlite3.OperationalError as exc:
+                if 'interrupted' in str(exc).lower():
+                    raise DataError(
+                        'Pattern query exceeded the safety time limit. Select a shorter period.') from exc
+                raise DataError(str(exc)) from exc
+            chunk_start = chunk_end
+
+
 def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
+    # The normal Traffic page has no active filters. Do not join the aircraft
+    # metadata table for every historical hourly row when none of that
+    # metadata is used. The specialised path also streams each day rather than
+    # retaining a set for every aircraft-hour and a second set for every day.
+    if all(flt.get(key, 'all') == 'all' for key in ('category', 'type', 'airline')):
+        return _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates)
+    return _patterns_uncached_filtered(start,end,metric,flt,excluded_dates)
+
+
+def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset()):
+    from_hour=(start//3600)*3600
+    until_hour=((end-1)//3600)*3600+3600
+    where=['h.hour_bucket >= ?','h.hour_bucket < ?']
+    params=[]
+    # A single-aircraft filter can still use Aerodrome's (icao, hour_bucket)
+    # primary key. The normal all-aircraft path is forced onto the existing
+    # (hour_bucket, icao) covering index, which also supplies the row order.
+    index_hint = ' INDEXED BY idx_hourly_bucket_icao' if flt['icao']=='all' else ''
+    if flt['icao']!='all':
+        where.append('h.icao = ?')
+        params.append(flt['icao'])
+    sql=f'''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign
+       FROM sightings_hourly AS h{index_hint}
+       WHERE '''+' AND '.join(where)+' ORDER BY h.hour_bucket,h.icao'
+
+    minute_hours=minute_samples_by_utc_hour(start,end)
+    last_seen={}
+    row_count=0
+    rows=iter(_iter_pattern_rows(sql,params,from_hour-4*3600,until_hour))
+    row=next(rows,None)
+
+    def remember_session(item):
+        icao=(item['icao'] or '').lower()
+        if not icao:
+            return None
+        first=int(item['first_seen_at'] or item['hour_bucket'])
+        last=int(item['last_seen_at'] or item['hour_bucket'])
+        call=(item['callsign'] or '').strip().upper()
+        old=last_seen.get(icao)
+        new=not old or first-old[0]>SESSION_GAP or (old[1] and call and old[1]!=call)
+        last_seen[icao]=(max(last,old[0]) if old else last,
+                         call or (old[1] if old else ''))
+        return icao,first,last,new
+
+    # Prime session continuity with the same four-hour lookback used by the
+    # original all-history calculation. These rows never contribute metrics.
+    while row is not None and int(row['hour_bucket']) < from_hour:
+        remember_session(row)
+        row=next(rows,None)
+
+    weekday_names=['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday']
+    weekday_sum=defaultdict(float)
+    weekday_count=defaultdict(int)
+    hourly_sum=defaultdict(float)
+    hourly_count=defaultdict(int)
+    cell_sum=defaultdict(float)
+    cell_count=defaultdict(int)
+
+    current_day=None
+    daily_observations=0
+    daily_flights=0
+    daily_aircraft=set()
+
+    def finish_day(day):
+        if day is None or day in excluded_dates:
+            return
+        if not recorded_occurrence_eligible(day,'day',start,end,minute_hours):
+            return
+        weekday=datetime.strptime(day,'%Y-%m-%d').weekday()
+        if metric=='observations':
+            value=daily_observations
+        elif metric=='flights':
+            value=daily_flights
+        else:
+            value=len(daily_aircraft)
+        weekday_sum[weekday]+=value
+        weekday_count[weekday]+=1
+
+    for ts in hours_in_range(start,end):
+        local=datetime.fromtimestamp(ts,UK)
+        day=local.strftime('%Y-%m-%d')
+        if day!=current_day:
+            finish_day(current_day)
+            current_day=day
+            daily_observations=0
+            daily_flights=0
+            daily_aircraft=set()
+
+        hour_observations=0
+        hour_flights=0
+        hour_aircraft=0
+
+        # Rows are ordered by (hour_bucket, icao). Process every row for this
+        # hour before moving on, including hours with no observations.
+        while row is not None and int(row['hour_bucket'])==ts:
+            row_count+=1
+            if row_count>MAX_ROWS:
+                raise DataError('Too much data for one pattern request. Narrow the range.')
+            session=remember_session(row)
+            row=next(rows,None)
+            if session is None:
+                continue
+            icao,first,last,new=session
+            if last<start or first>=end:
+                continue
+            hour_observations+=int(session and 0 or 0)  # incremented below from the source row
+            # sightings_hourly has PRIMARY KEY (icao, hour_bucket), so each
+            # qualifying row is one distinct aircraft for this UTC hour.
+            hour_aircraft+=1
+            daily_aircraft.add(icao)
+            if new and start<=first<end:
+                # Aerodrome stores first_seen_at inside its hour_bucket.
+                hour_flights+=1
+
+        daily_observations+=hour_observations
+        daily_flights+=hour_flights
+        wd=local.weekday()
+        hour=local.hour
+        if day not in excluded_dates and recorded_occurrence_eligible(
+                bucket_id(ts,'hour'),'hour',start,end,minute_hours):
+            if metric=='observations':
+                value=hour_observations
+            elif metric=='flights':
+                value=hour_flights
+            else:
+                value=hour_aircraft
+            cell_sum[(wd,hour)]+=value
+            cell_count[(wd,hour)]+=1
+            hourly_sum[hour]+=value
+            hourly_count[hour]+=1
+
+    finish_day(current_day)
+    weekdays=[{'key':str(d),'label':weekday_names[d],
+        'value':round(weekday_sum[d]/weekday_count[d],2) if weekday_count[d] else None,
+        'samples':weekday_count[d]} for d in range(7)]
+    hourly=[{'key':str(h),'label':f'{h:02}:00',
+        'value':round(hourly_sum[h]/hourly_count[h],2) if hourly_count[h] else None,
+        'samples':hourly_count[h]} for h in range(24)]
+    cells=[{'weekday':d,'hour':h,
+        'value':round(cell_sum[(d,h)]/cell_count[(d,h)],2) if cell_count[(d,h)] else None,
+        'samples':cell_count[(d,h)]} for d in range(7) for h in range(24)]
+    return {'start':start,'end':end,'metric':metric,'weekday':weekdays,'hourly':hourly,'heatmap':cells,
+        'strongest_hour':max((x for x in cells if x['samples'] > 0),key=lambda x:x['value'],default=None),
+        'note':'Average per recorded day/hour. Partial days are included; unavailable periods are null.'}
+
+
+def _patterns_uncached_filtered(start,end,metric,flt,excluded_dates=frozenset()):
     from_hour=(start//3600)*3600
     until_hour=((end-1)//3600)*3600+3600
     w=['h.hour_bucket >= ?','h.hour_bucket < ?']
@@ -1077,8 +1252,6 @@ def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
     # Resolve carrier callsigns in Python, in the same way as Traffic.
     if flt['icao']!='all':
         w.append('h.icao = ?');v.append(flt['icao'])
-    # Unfiltered pattern summaries do not display or classify airline data.
-    # Avoid even per-row route-cache lookups for the all-time cache warm-up.
     route_join = _ROUTE_CACHE_JOIN if flt['airline'] != 'all' else ''
     route_airline = 'r.airline' if route_join else 'NULL AS airline'
     sql=f'''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign,
@@ -1089,36 +1262,29 @@ def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
     hours=defaultdict(_new_unit)
     last_seen={}
     row_count=0
-    with closing(connection()) as db:
-        deadline=monotonic()+14
-        db.set_progress_handler(lambda:1 if monotonic()>deadline else 0,15000)
-        try:
-            for row in db.execute(sql,v):
-                row_count+=1
-                if row_count>MAX_ROWS: raise DataError('Too much data for one pattern request. Narrow the range.')
-                icao=(row['icao'] or '').lower()
-                if not icao: continue
-                first=int(row['first_seen_at'] or row['hour_bucket'])
-                last=int(row['last_seen_at'] or row['hour_bucket'])
-                call=(row['callsign'] or '').strip().upper()
-                cat=(row['category'] or 'unknown').lower()
-                if flt['airline'] != 'all':
-                    air=resolved_airline(cat,row['operator'],row['airline'],call)
-                    op=resolved_operator(cat,row['operator'],air,row['airline'])
-                    if flt['airline'] not in (air,op):
-                        continue
-                old=last_seen.get(icao)
-                new=not old or first-old[0]>SESSION_GAP or (old[1] and call and old[1]!=call)
-                last_seen[icao]=(max(last,old[0]) if old else last,call or (old[1] if old else ''))
-                if row['hour_bucket']<from_hour or last<start or first>=end:continue
-                slot=hours[int(row['hour_bucket'])]
-                slot['observations']+=int(row['sighting_count'] or 0)
-                slot['aircraft'].add(icao)
-                if new and start<=first<end:
-                    hours[(first//3600)*3600]['flights']+=1
-        except sqlite3.OperationalError as exc:
-            if 'interrupted' in str(exc).lower(): raise DataError('Pattern query exceeded the safety time limit. Select a shorter period.') from exc
-            raise DataError(str(exc)) from exc
+    for row in _iter_pattern_rows(sql,v[2:],from_hour-4*3600,until_hour):
+        row_count+=1
+        if row_count>MAX_ROWS: raise DataError('Too much data for one pattern request. Narrow the range.')
+        icao=(row['icao'] or '').lower()
+        if not icao: continue
+        first=int(row['first_seen_at'] or row['hour_bucket'])
+        last=int(row['last_seen_at'] or row['hour_bucket'])
+        call=(row['callsign'] or '').strip().upper()
+        if flt['airline'] != 'all':
+            cat=(row['category'] or 'unknown').lower()
+            air=resolved_airline(cat,row['operator'],row['airline'],call)
+            op=resolved_operator(cat,row['operator'],air,row['airline'])
+            if flt['airline'] not in (air,op):
+                continue
+        old=last_seen.get(icao)
+        new=not old or first-old[0]>SESSION_GAP or (old[1] and call and old[1]!=call)
+        last_seen[icao]=(max(last,old[0]) if old else last,call or (old[1] if old else ''))
+        if row['hour_bucket']<from_hour or last<start or first>=end:continue
+        slot=hours[int(row['hour_bucket'])]
+        slot['observations']+=int(row['sighting_count'] or 0)
+        slot['aircraft'].add(icao)
+        if new and start<=first<end:
+            hours[(first//3600)*3600]['flights']+=1
     minute_hours = minute_samples_by_utc_hour(start,end)
     days=defaultdict(_new_unit)
     cell=defaultdict(list)
