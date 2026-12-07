@@ -90,6 +90,13 @@ class TestReadOnlyAnalytics(unittest.TestCase):
                 start,end,'flights',filters,frozenset())
         self.assertEqual(chunked,expected)
 
+    def test_unfiltered_pattern_stream_does_not_use_legacy_row_cap(self):
+        start,end,_=data.resolve_period({'period':'last_7d'})
+        with patch.object(data,'MAX_ROWS',1):
+            result=data._patterns_uncached_unfiltered(
+                start,end,'observations',data.validate_filters({}),frozenset())
+        self.assertEqual(len(result['weekday']),7)
+
     def test_unfiltered_pattern_query_uses_time_index_without_metadata_joins(self):
         sql='EXPLAIN QUERY PLAN '+data._PATTERN_UNFILTERED_SQL
         with closing(data.connection()) as db:
