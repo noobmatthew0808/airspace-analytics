@@ -1112,7 +1112,7 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
     from_hour=(start//3600)*3600
     until_hour=((end-1)//3600)*3600+3600
     # A single-aircraft filter can use Aerodrome's (icao, hour_bucket)
-    # primary key; the normal all-aircraft path uses the time-leading covering
+    # primary key; the normal all-aircraft path uses the time-leading
     # index so the scan arrives already ordered without a temporary sort.
     if flt['icao']=='all':
         sql=_PATTERN_UNFILTERED_SQL
