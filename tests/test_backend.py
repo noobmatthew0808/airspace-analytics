@@ -300,10 +300,12 @@ class TestReadOnlyAnalytics(unittest.TestCase):
 
         slot=TrackingSemaphore()
         db=ReadOnlyConnection()
-        with patch.object(data,'connection',return_value=db), \\
-             patch.object(data,'_DB_SEM',slot), \\
-             patch.object(data,'_PATTERN_QUERY_CHUNK_SECONDS',3600), \\
-             patch.object(data,'sleep') as pause:
+        with (
+            patch.object(data,'connection',return_value=db),
+            patch.object(data,'_DB_SEM',slot),
+            patch.object(data,'_PATTERN_QUERY_CHUNK_SECONDS',3600),
+            patch.object(data,'sleep') as pause,
+        ):
             rows=list(data._iter_pattern_rows('SELECT ?',[],0,7200,background=True))
         self.assertEqual(rows,[(0,3600),(3600,7200)])
         self.assertEqual((slot.acquired,slot.released),(2,2))
