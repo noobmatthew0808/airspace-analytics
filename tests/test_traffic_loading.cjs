@@ -28,4 +28,6 @@ assert.match(loader, /AirspaceCalendar\.render\(response\.series,\{level:mode,ye
   'Calendar rendering should use the selected Traffic metric');
 assert.match(loader, /renderMonthRanking\(response\.series,filters\.metric\)/,
   'Calendar day rankings should use the selected Traffic metric');
+assert.match(loader, /database is busy\|analysis is already running/,
+  'The calendar should retry transient foreground database contention');
 console.log('PASS: Traffic secondary panels load independently and isolate errors.');
