@@ -1146,6 +1146,9 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
     # Prime session continuity with the same four-hour lookback used by the
     # original all-history calculation. These rows never contribute metrics.
     while row is not None and int(row['hour_bucket']) < from_hour:
+        row_count+=1
+        if row_count>MAX_ROWS:
+            raise DataError('Too much data for one pattern request. Narrow the range.')
         remember_session(row)
         row=next(rows,None)
 
