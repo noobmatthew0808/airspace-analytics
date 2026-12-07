@@ -1025,8 +1025,17 @@ async function fillPatterns(rid,a){
    const nowUK=new Date().toLocaleString('sv-SE',{timeZone:'Europe/London'}).replace(' ','T');
    let response={series:[]};
    if(from<nowUK){
-    try{response=await api('/api/analytics',{...filters,period:'custom',start:from,end:to,bucket:'day'});}
-    catch(e){if(!String(e.message||e).includes('Start must be before end'))throw e;}
+    let attempt=0;
+    while(true){
+     try{response=await api('/api/analytics',{...filters,period:'custom',start:from,end:to,bucket:'day'});break;}
+     catch(e){
+      const message=String(e.message||e);
+      if(message.includes('Start must be before end'))break;
+      if(!/database is busy|analysis is already running/i.test(message)||attempt>=3)throw e;
+      await new Promise(resolve=>setTimeout(resolve,1000*(2**attempt++)));
+      if(rid!==renderId||run!==patternsRequestId)return;
+     }
+    }
    }
    if(rid!==renderId||run!==patternsRequestId)return;
    $('#heatmap').innerHTML=window.AirspaceCalendar.render(response.series,{level:mode,year,month,metric:filters.metric});
