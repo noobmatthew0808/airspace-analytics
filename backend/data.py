@@ -1059,10 +1059,14 @@ def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
     # Resolve carrier callsigns in Python, in the same way as Traffic.
     if flt['icao']!='all':
         w.append('h.icao = ?');v.append(flt['icao'])
+    # Unfiltered pattern summaries do not display or classify airline data.
+    # Avoid even per-row route-cache lookups for the all-time cache warm-up.
+    route_join = _ROUTE_CACHE_JOIN if flt['airline'] != 'all' else ''
+    route_airline = 'r.airline' if route_join else 'NULL AS airline'
     sql=f'''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign,
-       a.category,a.operator,r.airline
+       a.category,a.operator,{route_airline}
        FROM sightings_hourly h LEFT JOIN seen_aircraft a ON a.icao=h.icao
-       {_ROUTE_CACHE_JOIN}
+       {route_join}
        WHERE '''+' AND '.join(w)+' ORDER BY h.hour_bucket,h.icao'
     hours=defaultdict(_new_unit)
     last_seen={}
@@ -1080,10 +1084,11 @@ def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
                 last=int(row['last_seen_at'] or row['hour_bucket'])
                 call=(row['callsign'] or '').strip().upper()
                 cat=(row['category'] or 'unknown').lower()
-                air=resolved_airline(cat,row['operator'],row['airline'],call)
-                op=resolved_operator(cat,row['operator'],air,row['airline'])
-                if flt['airline']!='all' and flt['airline'] not in (air,op):
-                    continue
+                if flt['airline'] != 'all':
+                    air=resolved_airline(cat,row['operator'],row['airline'],call)
+                    op=resolved_operator(cat,row['operator'],air,row['airline'])
+                    if flt['airline'] not in (air,op):
+                        continue
                 old=last_seen.get(icao)
                 new=not old or first-old[0]>SESSION_GAP or (old[1] and call and old[1]!=call)
                 last_seen[icao]=(max(last,old[0]) if old else last,call or (old[1] if old else ''))
