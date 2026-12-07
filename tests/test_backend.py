@@ -86,6 +86,15 @@ class TestReadOnlyAnalytics(unittest.TestCase):
             plan)
         self.assertFalse(any('USE TEMP B-TREE FOR GROUP BY' in item for item in plan), plan)
 
+    def test_unfiltered_patterns_skip_route_cache_lookup(self):
+        start, end, _ = data.resolve_period({'period':'last_7d'})
+        with patch.object(data, '_ROUTE_CACHE_JOIN',
+                          'LEFT JOIN missing_route_cache r ON r.callsign=h.callsign'):
+            result = data._patterns_uncached(
+                start, end, 'observations', data.validate_filters({}), frozenset())
+        self.assertEqual(len(result['weekday']), 7)
+        self.assertEqual(len(result['hourly']), 24)
+
     def test_patterns_preserve_airline_filter_with_direct_route_join(self):
         result = data.patterns({'period':'last_7d','metric':'observations','airline':'easyJet'})
         self.assertTrue(any(item['samples'] > 0 and item['value'] > 0 for item in result['weekday']))
