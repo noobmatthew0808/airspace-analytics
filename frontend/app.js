@@ -1029,7 +1029,7 @@ async function fillPatterns(rid,a){
     catch(e){if(!String(e.message||e).includes('Start must be before end'))throw e;}
    }
    if(rid!==renderId||run!==patternsRequestId)return;
-   $('#heatmap').innerHTML=window.AirspaceCalendar.render(response.series,{level:mode,year,month,metric});
+   $('#heatmap').innerHTML=window.AirspaceCalendar.render(response.series,{level:mode,year,month,metric:filters.metric});
    $('#heatmapRange').textContent='';
    $$('[data-heat-month]',$('#heatmap')).forEach(button=>button.onclick=()=>{
      const [y,m]=button.dataset.heatMonth.split('-').map(Number);
@@ -1049,7 +1049,7 @@ async function fillPatterns(rid,a){
      const ranking=$('#calendarRankPanel');
      if(!ranking)return;
      const open=ranking.hidden;
-     if(open)ranking.innerHTML=renderMonthRanking(response.series,metric);
+     if(open)ranking.innerHTML=renderMonthRanking(response.series,filters.metric);
      ranking.hidden=!open;
      graph.setAttribute('aria-expanded',String(open));
    };
