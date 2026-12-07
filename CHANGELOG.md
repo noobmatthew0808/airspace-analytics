@@ -1,3 +1,9 @@
+# v1.10.76 — Keep foreground Traffic reads responsive
+
+- Let background pattern refreshes claim the database only for one indexed day at a time, yielding the read slot to chart and calendar requests between windows.
+- Retry short-lived database-busy responses for the activity calendar while its current view remains open.
+- Add regression coverage for lock yielding and the calendar retry path.
+
 # v1.10.75 — Keep the Traffic calendar rendering
 
 - Use the active Traffic metric when rendering the activity calendar and its daily ranking graph, preventing an undefined-variable error during all-time pattern refresh.

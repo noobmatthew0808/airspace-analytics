@@ -275,10 +275,52 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         try:
             with patch.object(data,'_patterns_uncached',return_value=fresh) as calculate:
                 self.assertTrue(data._refresh_pattern_cache(key,start,end,'flights',filters,excluded))
-            calculate.assert_called_once_with(start,end,'flights',filters,excluded)
+            calculate.assert_called_once_with(start,end,'flights',filters,excluded,background=True)
             self.assertIs(data._take_cached(key,data.ALL_TIME_PATTERN_CACHE_SECONDS),fresh)
         finally:
             data._CACHE.clear()
+
+    def test_background_pattern_scan_yields_database_slot_between_chunks(self):
+        class TrackingSemaphore:
+            def __init__(self):self.held=False;self.acquired=0;self.released=0
+            def acquire(self,*,blocking=True):
+                self.assert_nonblocking=not blocking
+                if self.held:return False
+                self.held=True;self.acquired+=1;return True
+            def release(self):
+                if not self.held:raise AssertionError('database slot released twice')
+                self.held=False;self.released+=1
+        class Cursor:
+            def __init__(self,row):self.row=row
+            def __iter__(self):return iter([self.row])
+        class ReadOnlyConnection:
+            def set_progress_handler(self,*args):pass
+            def execute(self,sql,params):return Cursor(tuple(params[:2]))
+            def close(self):pass
+
+        slot=TrackingSemaphore()
+        db=ReadOnlyConnection()
+        with (
+            patch.object(data,'connection',return_value=db),
+            patch.object(data,'_DB_SEM',slot),
+            patch.object(data,'_PATTERN_QUERY_CHUNK_SECONDS',3600),
+            patch.object(data,'sleep') as pause,
+        ):
+            rows=list(data._iter_pattern_rows('SELECT ?',[],0,7200,background=True))
+        self.assertEqual(rows,[(0,3600),(3600,7200)])
+        self.assertEqual((slot.acquired,slot.released),(2,2))
+        self.assertFalse(slot.held)
+        self.assertTrue(slot.assert_nonblocking)
+        pause.assert_called_once_with(0.01)
+
+    def test_background_filtered_patterns_match_foreground_results(self):
+        args={'period':'last_7d','metric':'aircraft','category':'military'}
+        start,end,_=data.resolve_period(args)
+        filters=data.validate_filters(args)
+        excluded=frozenset()
+        expected=data._patterns_uncached(start,end,'aircraft',filters,excluded)
+        actual=data._patterns_uncached(start,end,'aircraft',filters,excluded,background=True)
+        self.assertEqual(actual,expected)
 
     def test_pattern_warmup_runs_after_startup_delay(self):
         data._WARMUP_STARTED=False

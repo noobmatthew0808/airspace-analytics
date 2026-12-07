@@ -1067,16 +1067,11 @@ _WARMUP_LOCK = Lock()
 _WARMUP_STARTED = False
 
 
-def _refresh_pattern_cache(key,start,end,metric,filters,excluded,*,wait=0.2) -> bool:
-    """Recompute one aggregate snapshot without exposing raw rows or writes."""
-    if not _DB_SEM.acquire(timeout=wait):
-        return False
-    try:
-        result=_patterns_uncached(start,end,metric,filters,excluded)
-        _put_cached(key,result)
-        return True
-    finally:
-        _DB_SEM.release()
+def _refresh_pattern_cache(key,start,end,metric,filters,excluded) -> bool:
+    """Refresh in short read slots so foreground analytics keep priority."""
+    result=_patterns_uncached(start,end,metric,filters,excluded,background=True)
+    _put_cached(key,result)
+    return True
 
 
 def _schedule_pattern_refresh(key,start,end,metric,filters,excluded) -> None:
@@ -1089,9 +1084,11 @@ def _schedule_pattern_refresh(key,start,end,metric,filters,excluded) -> None:
     def worker():
         try:
             # Let sibling Traffic requests (especially the activity calendar)
-            # enter the read queue first, then skip this refresh if it is busy.
+            # enter the read queue first. The scan also yields between daily
+            # indexed windows and abandons the refresh if a foreground read
+            # owns the database slot.
             sleep(2)
-            _refresh_pattern_cache(key,start,end,metric,filters,excluded,wait=0.2)
+            _refresh_pattern_cache(key,start,end,metric,filters,excluded)
         except Exception:
             # Preserve the last successful snapshot. A later request or
             # scheduled warm-up will retry after a transient database failure.
@@ -1140,7 +1137,7 @@ def start_warmup() -> None:
     Thread(target=worker,name='traffic-pattern-cache-warmup',daemon=True).start()
 
 
-def _iter_pattern_rows(sql, params, from_hour, until_hour):
+def _iter_pattern_rows(sql, params, from_hour, until_hour, *, background=False):
     """Yield hourly rows from short, indexed time windows.
 
     The connection is read-only. Each SQL statement has its own safety
@@ -1152,11 +1149,16 @@ def _iter_pattern_rows(sql, params, from_hour, until_hour):
         chunk_start = from_hour
         while chunk_start < until_hour:
             chunk_end = min(chunk_start + _PATTERN_QUERY_CHUNK_SECONDS, until_hour)
-            deadline = monotonic() + 14.0
-            db.set_progress_handler(
-                lambda deadline=deadline: 1 if monotonic() > deadline else 0,
-                15000)
+            acquired = False
+            if background:
+                acquired = _DB_SEM.acquire(blocking=False)
+                if not acquired:
+                    raise DataError('Background pattern refresh yielded to foreground analytics.')
             try:
+                deadline = monotonic() + 14.0
+                db.set_progress_handler(
+                    lambda deadline=deadline: 1 if monotonic() > deadline else 0,
+                    15000)
                 cursor = db.execute(sql, (chunk_start, chunk_end, *params))
                 for row in cursor:
                     yield row
@@ -1165,17 +1167,22 @@ def _iter_pattern_rows(sql, params, from_hour, until_hour):
                     raise DataError(
                         'Pattern query exceeded the safety time limit. Select a shorter period.') from exc
                 raise DataError(str(exc)) from exc
+            finally:
+                if acquired:
+                    _DB_SEM.release()
             chunk_start = chunk_end
+            if background and chunk_start < until_hour:
+                sleep(0.01)
 
 
-def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
+def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset(),*,background=False):
     # The normal Traffic page has no active filters. Do not join the aircraft
     # metadata table for every historical hourly row when none of that
     # metadata is used. The specialised path also streams each day rather than
     # retaining a set for every aircraft-hour and a second set for every day.
     if all(flt.get(key, 'all') == 'all' for key in ('category', 'type', 'airline')):
-        return _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates)
-    return _patterns_uncached_filtered(start,end,metric,flt,excluded_dates)
+        return _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates,background=background)
+    return _patterns_uncached_filtered(start,end,metric,flt,excluded_dates,background=background)
 
 
 _PATTERN_UNFILTERED_SQL = """SELECT h.icao,h.hour_bucket,h.sighting_count,
@@ -1185,7 +1192,7 @@ _PATTERN_UNFILTERED_SQL = """SELECT h.icao,h.hour_bucket,h.sighting_count,
        ORDER BY h.hour_bucket,h.icao"""
 
 
-def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset()):
+def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(),*,background=False):
     from_hour=(start//3600)*3600
     until_hour=((end-1)//3600)*3600+3600
     # A single-aircraft filter can use Aerodrome's (icao, hour_bucket)
@@ -1206,7 +1213,7 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
     # The fast path is streaming and retains only per-aircraft session state,
     # one local day's aircraft set and fixed-size averages. It therefore does
     # not need the legacy five-million-row in-memory aggregation guard.
-    rows=iter(_iter_pattern_rows(sql,params,from_hour-4*3600,until_hour))
+    rows=iter(_iter_pattern_rows(sql,params,from_hour-4*3600,until_hour,background=background))
     row=next(rows,None)
 
     def remember_session(item):
@@ -1322,7 +1329,7 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
         'note':'Average per recorded day/hour. Partial days are included; unavailable periods are null.'}
 
 
-def _patterns_uncached_filtered(start,end,metric,flt,excluded_dates=frozenset()):
+def _patterns_uncached_filtered(start,end,metric,flt,excluded_dates=frozenset(),*,background=False):
     from_hour=(start//3600)*3600
     until_hour=((end-1)//3600)*3600+3600
     w=['h.hour_bucket >= ?','h.hour_bucket < ?']
@@ -1346,7 +1353,7 @@ def _patterns_uncached_filtered(start,end,metric,flt,excluded_dates=frozenset())
     hours=defaultdict(_new_unit)
     last_seen={}
     row_count=0
-    for row in _iter_pattern_rows(sql,v[2:],from_hour-4*3600,until_hour):
+    for row in _iter_pattern_rows(sql,v[2:],from_hour-4*3600,until_hour,background=background):
         row_count+=1
         if row_count>MAX_ROWS: raise DataError('Too much data for one pattern request. Narrow the range.')
         icao=(row['icao'] or '').lower()
