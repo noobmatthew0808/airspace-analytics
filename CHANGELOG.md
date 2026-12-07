@@ -1,3 +1,8 @@
+# v1.10.75 — Keep the Traffic calendar rendering
+
+- Use the active Traffic metric when rendering the activity calendar and its daily ranking graph, preventing an undefined-variable error during all-time pattern refresh.
+- Add a regression check for both calendar rendering paths.
+
 # v1.10.74 — Keep Traffic patterns available during refresh
 
 - Read all-time hourly history in one-day indexed windows, retaining the existing aircraft-session continuity and recorded-coverage calculations while reducing per-query timeout risk.
