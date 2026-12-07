@@ -19,9 +19,9 @@ const opts=(xs,sel)=>xs.map(x=>'<option value="'+x+'" '+(x===sel?'selected':'')+
 let timer=null,generation=0,activeId='',last=null,busy=false,signature='',previous={query:'',kind:'auto',hours:12};
 
 function settingsCard(p,d){
- const state=d?.providers?.[p.id]||{},t=state.test||{},keyless=['avio','vdliq'].includes(p.id)&&!state.key_set;
+ const state=d?.providers?.[p.id]||{},t=state.test||{},keyless=['avio','vdliq'].includes(p.id)&&!state.key_set&&!state.reused_key;
  const status=t.ok===true?'verified':t.ok===false?'missing':state.key_set?'saved':keyless?'pending':'missing';
- const desc=t.ok===true?'Verified':t.ok===false?'Test failed':state.reused_key?'Existing key · Not tested':state.key_set?'Key saved · Not tested':keyless?'Try anonymous / feeder IP access':'No key saved';
+ const desc=t.ok===true?'Verified':t.ok===false?'Connection failed':state.reused_key?'Key saved · Not tested':state.key_set?'Key saved · Not tested':keyless?'No key required · Not tested':'Key required · Not configured';
  return '<details class="foldout alert-config alert-provider" id="acars-provider-'+p.id+'"><summary class="alert-api-summary">'+providerIcons(keyless,status)+'<span><strong>'+esc(p.name)+'</strong><small>'+esc(desc)+'</small></span></summary>'+
  '<form class="alert-config-content acars-provider-form" data-acars-provider="'+p.id+'" autocomplete="off">'+
  '<p class="alert-provider-note">'+esc(p.hint)+'</p><a class="btn small" href="'+esc(p.url)+'" target="_blank" rel="noopener noreferrer">Setup / documentation</a>'+

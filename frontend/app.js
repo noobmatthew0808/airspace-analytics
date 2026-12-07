@@ -489,6 +489,7 @@ function icon(name,size=18){
 const pages=[['explore','Traffic','chart'],['live','Live ADS-B','terminal'],['alerts','Alerts','bell'],['flights','Flights','plane'],['tracker','Flight Tracker','plane'],['database','Database','database'],['settings','Settings','settings']];
 const names={home:'Launcher',...Object.fromEntries(pages.map(x=>[x[0],x[1]]))};
 let currentPage='home',currentChart='line',currentAnalytics=null,latestOverview=null,healthInfo=null,activeTimer=null,renderId=0;
+let settingsSection='overview',serverStatusSection='network';
 const zoomHistory=[];
 // One-time migration: old v1.5 range preferences should not replace the new yearly entry point.
 if(!localStorage.getItem('airspace-v16-started')){
@@ -607,7 +608,7 @@ async function refreshNetworkStatus(target){
 
 
 function systemStatusMarkup(){
- return '<section class="settings-network-section"><h2>Server Status</h2><div class="network-panel" id="systemPanel"><div id="systemCurrent" aria-live="polite">Checking server…</div><div class="network-heading"><strong>CPU temperature history</strong><select id="systemRange" aria-label="Temperature history range"><option value="3600">1 hour</option><option value="86400">24 hours</option></select></div><div id="systemGraph">Waiting for readings…</div><small>1-minute samples · Local server history · Gaps are not interpolated.</small></div></section>';
+ return '<section class="settings-network-section"><h2>Live readings</h2><div class="network-panel" id="systemPanel"><div id="systemCurrent" aria-live="polite">Checking server…</div><div class="network-heading"><strong>CPU temperature history</strong><select id="systemRange" aria-label="Temperature history range"><option value="3600">1 hour</option><option value="86400">24 hours</option></select></div><div id="systemGraph">Waiting for readings…</div><small>1-minute samples · Local server history · Gaps are not interpolated.</small></div></section>';
 }
 function systemTemperatureLabel(t){return t==null?'Unavailable':t>=85?'Hot':t>=70?'Warm':'Normal'}
 function systemTemperatureGraph(rows,seconds){
@@ -1262,7 +1263,7 @@ async function renderDatabase(){const rid=++renderId;
  dbPage=1;await load();
  }catch(e){if(rid===renderId)$('#dbResults').innerHTML=safeError(e)}
 }
-function settingsRow(title,desc,body){return `<div class="settings-group"><div><h3>${title}</h3><p>${desc}</p></div><div>${body}</div></div>`}
+function settingsRow(title,desc,body){return `<div class="settings-group"><div><h3>${title}</h3>${desc?`<p>${desc}</p>`:''}</div><div>${body}</div></div>`}
 function settingsLinks(){return `<p class="tiny muted">Tap a shortcut, paste the website address, then select Save changes. For a local app, use Local connection settings instead of a website address.</p><div class="shortcut-list" id="shortcutList">${getLinks().map((it,i)=>`<details class="shortcut-edit-row" data-linkindex="${i}"><summary class="shortcut-edit-summary"><span class="shortcut-edit-name">${esc(it.name)}</span><small class="muted">${it.group==='feeders'?'Feeder status':'View Stats'}</small>${icon('chevron',15)}</summary><div class="shortcut-edit-main">${field('Name',`<input class="link-name" value="${esc(it.name)}" maxlength="50">`)}${field('Group',`<select class="link-group">${opts([['stats','View Stats'],['feeders','Feeder Status']],it.group||'stats')}</select>`)}<div class="shortcut-url-field">${field('Main website address',`<input class="link-url" value="${esc(it.url||'')}" placeholder="https://…">`)}</div></div>
  <details class="shortcut-extras" ${!it.url&&it.port!==undefined?'open':''}><summary>Local connection and logo settings</summary><div class="shortcut-edit-main">${field('Local port',`<input class="link-port" value="${esc(it.port??'')}" placeholder="5173" inputmode="numeric">`)}${field('Local path',`<input class="link-path" value="${esc(it.path||'/')}" placeholder="/">`)}${field('Logo website',`<input class="link-logo-domain" value="${esc(it.logoDomain||'')}" placeholder="flightaware.com">`)}</div></details>
  <details class="shortcut-extras" ${it.extraLabel?'open':''}><summary>Optional second button (e.g. Map)</summary><div class="shortcut-edit-main">${field('Button label',`<input class="link-extra-label" value="${esc(it.extraLabel||'')}" placeholder="Feeder map">`)}<div class="shortcut-url-field">${field('Second website address',`<input class="link-extra-url" value="${esc(it.extraUrl||'')}" placeholder="https://…">`)}</div></div><details class="shortcut-extras" ${!it.extraUrl&&(it.extraPort||it.extraPath)?'open':''}><summary>Local second button settings</summary><div class="shortcut-edit-main">${field('Local port',`<input class="link-extra-port" value="${esc(it.extraPort||'')}" inputmode="numeric" placeholder="30053">`)}${field('Local path',`<input class="link-extra-path" value="${esc(it.extraPath||'/')}" placeholder="/map.html">`)}</div></details></details>
@@ -1687,17 +1688,75 @@ async function refreshHealthchecks(force=false){
  }finally{hcRequestActive=false}
 }
 
+const settingsCategories=[['overview','Overview'],['apis','APIs'],['server','Server Status'],['updates','Website Updates'],['appstore','App Store Monitoring']];
+const serverStatusTabs=[['network','Network'],['readings','Live readings'],['performance','Performance & Cooling'],['healthchecks','Health checks']];
+function settingsTabsMarkup(items,kind){
+ const selected=kind==='category'?settingsSection:serverStatusSection;
+ const attr=kind==='category'?'data-settings-category':'data-server-tab';
+ const cls=kind==='category'?'settings-category-tab':'server-status-tab';
+ const label=kind==='category'?'Settings sections':'Server status sections';
+ const prefix=kind==='category'?'settings-panel-':'server-panel-';
+ return '<div class="settings-tabs '+(kind==='server'?'settings-subtabs':'')+'" role="tablist" aria-label="'+label+'">'+items.map(([id,text])=>{
+  const active=selected===id;
+  return '<button type="button" class="settings-tab '+cls+'" '+attr+'="'+id+'" role="tab" aria-selected="'+active+'" aria-controls="'+prefix+id+'" tabindex="'+(active?'0':'-1')+'">'+text+'</button>';
+ }).join('')+'</div>';
+}
+function settingsTabPanel(id,body,kind='category'){
+ const active=kind==='category'?settingsSection===id:serverStatusSection===id;
+ const attr=kind==='category'?'data-settings-panel':'data-server-panel';
+ const prefix=kind==='category'?'settings-panel-':'server-panel-';
+ return '<section class="settings-tab-panel" id="'+prefix+id+'" '+attr+'="'+id+'" role="tabpanel" '+(active?'':'hidden')+'>'+body+'</section>';
+}
+function settingsMarkup(){
+ const overview='<div class="settings-panel-heading"><h2>Overview</h2><p>Dashboard shortcuts, Traffic averages, and the Aerodrome database.</p></div>'+
+  settingsRow('Launcher links','Your dashboard shortcuts','<details class="foldout" id="launcherEditor" '+(launcherEditorExpanded?'open':'')+'><summary>Manage launcher links</summary>'+settingsLinks()+'</details>')+
+  settingsRow('Excluded days','Dates omitted from Traffic averages',averageExclusionSettings())+
+  settingsRow('Aerodrome database','Read-only receiver history','<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">'+loading()+'</a>');
+ const apis='<div class="settings-panel-heading"><h2>APIs</h2><p>Aircraft identity, positions, flight status, and datalink messages.</p></div>'+
+  '<div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsReferenceSources"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div>';
+ const server='<div class="settings-panel-heading"><h2>Server Status</h2><p>Network connection, live readings, performance controls, and uptime checks.</p></div>'+
+  settingsTabsMarkup(serverStatusTabs,'server')+
+  settingsTabPanel('network',networkStatusMarkup(),'server')+
+  settingsTabPanel('readings',systemStatusMarkup(),'server')+
+  settingsTabPanel('performance',performanceControlMarkup(),'server')+
+  settingsTabPanel('healthchecks',settingsRow('Health checks','Website uptime and recorded downtime',monitoringBox()),'server');
+ const updates='<div class="settings-panel-heading"><h2>Website Updates</h2><p>Check the GitHub version, install updates, or restore the previous version.</p></div>'+
+  settingsRow('GitHub updates','Airspace Analytics website',updateBox());
+ const appstore='<div class="settings-panel-heading"><h2>App Store Monitoring</h2><p>App versions and release notifications.</p></div>'+
+  '<details class="foldout settings-monitor-card" id="flightDeckMonitor"><summary class="settings-monitor-summary"><span><strong>FlightDeck</strong><small>UK App Store version and release notifications</small></span>'+icon('chevron',17)+'</summary><div class="settings-monitor-content">'+appUpdatesBox()+'</div></details>';
+ return title('','Settings','Manage APIs, server health, and website updates.')+
+  '<div class="settings-workspace"><div id="sharedSettingsFeedback" role="status" class="muted tiny">'+(sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):'')+'</div>'+
+  settingsTabsMarkup(settingsCategories,'category')+
+  settingsTabPanel('overview',overview)+settingsTabPanel('apis',apis)+settingsTabPanel('server',server)+
+  settingsTabPanel('updates',updates)+settingsTabPanel('appstore',appstore)+'</div>';
+}
+function bindSettingsTabs(){
+ const activate=(kind,id)=>{
+  const category=kind==='category',items=category?settingsCategories:serverStatusTabs;
+  if(!items.some(item=>item[0]===id))id=items[0][0];
+  if(category)settingsSection=id;else serverStatusSection=id;
+  const buttonAttr=category?'data-settings-category':'data-server-tab';
+  const panelAttr=category?'data-settings-panel':'data-server-panel';
+  $$('['+buttonAttr+']').forEach(button=>{const active=button.getAttribute(buttonAttr)===id;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1});
+  $$('['+panelAttr+']').forEach(panel=>{panel.hidden=panel.getAttribute(panelAttr)!==id});
+ };
+ $$('[data-settings-category]').forEach(button=>button.onclick=()=>activate('category',button.dataset.settingsCategory));
+ $$('[data-server-tab]').forEach(button=>button.onclick=()=>activate('server',button.dataset.serverTab));
+ activate('category',settingsSection);activate('server',serverStatusSection);
+}
+function updateProgressText(status){
+ if(status.state==='complete')return status.detail||'Website restarted. Update complete.';
+ if(status.state==='success')return 'Update installed. Waiting for the website to restart…';
+ return status.state==='idle'?'':status.state+': '+(status.detail||'');
+}
+function setUpdateProgress(status){
+ const target=$('#updateProgress');if(!target)return;
+ target.textContent=updateProgressText(status);
+ target.className='tiny muted update-progress'+(status.state==='complete'?' is-complete':'');
+}
 async function renderSettings(){const rid=++renderId;
- $('#page').innerHTML=title('','Settings')+networkStatusMarkup()+systemStatusMarkup()+performanceControlMarkup()+
- `<div class="panel"><div id="sharedSettingsFeedback" role="status" class="muted tiny">${sharedSyncError?esc('Shared settings unavailable; showing local copy. '+sharedSyncError):''}</div>
- <div class="settings-group api-settings-group"><div><h3>APIs</h3><p>Aircraft identity, positions, flight status and datalink messages</p></div><div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsReferenceSources"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div></div>
- ${settingsRow('Launcher links','',`<details class="foldout" id="launcherEditor" ${launcherEditorExpanded?'open':''}><summary>Manage launcher links</summary>${settingsLinks()}</details>`)}
- ${settingsRow('Excluded days from averages','',averageExclusionSettings())}
- ${settingsRow('GitHub updates','',updateBox())}
-  ${settingsRow('App Store updates','FlightDeck release notifications',appUpdatesBox())}
- ${settingsRow('Server monitoring','',monitoringBox())}
-  ${settingsRow('Aerodrome database','',`<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">${loading()}</a>`)}
- </div>`;
+ $('#page').innerHTML=settingsMarkup();
+ bindSettingsTabs();
  refreshNetworkStatus($('#networkCurrent'));
  mountSystemStatus($('#systemPanel'));
  mountPerformanceControl($('#performancePanel'));
@@ -1737,10 +1796,9 @@ async function renderSettings(){const rid=++renderId;
    toast(mode==='rollback'?'Rollback requested':'Update requested','The updater will restart only the Airspace Analytics service.');
    let attempts=0;
    const poll=async()=>{if(!$('#updateProgress'))return;attempts++;
-    try{const status=await api('/api/update/status');$('#updateProgress').textContent=`${status.state.toUpperCase()}: ${status.detail}`;
-      if(['failed','current'].includes(status.state)){clearInterval(timer);if(status.state==='failed')toast('Update failed',status.detail,true)}
-      if(status.state==='success'){clearInterval(timer);setTimeout(()=>location.reload(),2500)}
-    }catch{}if(attempts>90)clearInterval(timer)};
+    try{const status=await api('/api/update/status');setUpdateProgress(status);
+      if(['failed','current','complete'].includes(status.state)){clearInterval(timer);if(status.state==='failed')toast('Update failed',status.detail,true);if(status.state==='complete')setTimeout(()=>location.reload(),1200)}
+    }catch{}if(attempts>90){clearInterval(timer);const target=$('#updateProgress');if(target&&target.textContent.includes('restarting'))target.textContent='Restart check timed out. Reload Settings to check the current status.'}};
    const timer=setInterval(poll,2000);poll();
   }catch(e){toast('Update failed to start',e.message,true);$('#updateProgress').textContent=e.message}
  }
@@ -1749,7 +1807,7 @@ async function renderSettings(){const rid=++renderId;
    ['Database',d.db_path],['Current size',bytes(d.db_size_bytes)],['Oldest observation',when(d.first_sighting)],
    ['Most recent',when(d.last_sighting)],['Observations',fmt(d.raw_observations)],['Unique aircraft',fmt(d.total_aircraft)]
   ].map(([k,v])=>`<div class="detail-item"><small>${esc(k)}</small><strong class="break-word">${esc(v)}</strong></div>`).join('')}</div>`;
-  setUpdateInfo(u);$('#updateProgress').textContent=s.state==='idle'?'':`${s.state}: ${s.detail}`;
+  setUpdateInfo(u);setUpdateProgress(s);
  }catch(e){if(rid===renderId)$('#databaseInfo').innerHTML=safeError(e)}
 }
 function setUpdateInfo(d){if(!$('#updateDetails'))return;

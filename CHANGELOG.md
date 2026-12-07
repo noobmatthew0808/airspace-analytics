@@ -1,3 +1,10 @@
+# v1.10.77 — Organize Settings and clarify update completion
+
+- Group Settings into Overview, APIs, Server Status, Website Updates, and App Store Monitoring sections, with nested Network, Live readings, Performance & Cooling, and Health checks tabs.
+- Give FlightDeck its own App Store Monitoring details panel and align API provider key and verification indicators and wording.
+- Confirm the website has restarted before showing update completion, and keep updater action buttons inline on phone screens.
+- Add regression coverage for Settings navigation, preserved controls, updater lifecycle, and compact mobile actions.
+
 # v1.10.76 — Keep foreground Traffic reads responsive
 
 - Let background pattern refreshes claim the database only for one indexed day at a time, yielding the read slot to chart and calendar requests between windows.

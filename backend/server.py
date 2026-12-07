@@ -30,6 +30,7 @@ VERSION = (BASE / 'VERSION').read_text().strip()
 MAX_POST = 16 * 1024
 _CHECK_LOCK = Lock()
 _CHECK_CACHE = {'time':0, 'data':None}
+APP_STARTED_AT = time.time()
 
 
 def version_info(refresh=False):
@@ -65,9 +66,17 @@ def update_status():
     path=STATE/'update-status.json'
     if not path.exists(): return {'state':'idle','detail':'No updates installed through the UI yet.'}
     try:
-        return json.loads(path.read_text())
+        status=json.loads(path.read_text())
     except (OSError, ValueError):
         return {'state':'unknown','detail':'Update status file could not be read.'}
+    try:
+        restarted=APP_STARTED_AT>float(status.get('at') or 0)
+    except (TypeError,ValueError):
+        restarted=False
+    if status.get('state')=='success' and restarted:
+        detail='Previous version restored and the website restarted.' if str(status.get('detail','')).startswith('Previous version restored') else 'Update installed and the website restarted.'
+        return {**status,'state':'complete','detail':detail,'restarted_at':APP_STARTED_AT}
+    return status
 
 
 def write_status(state, detail):

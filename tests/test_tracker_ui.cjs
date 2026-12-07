@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs'),assert=require('node:assert/strict');
 const app=fs.readFileSync('frontend/app.js','utf8');
-const src=fs.readFileSync('frontend/tracker-ui.js','utf8');
+const src=fs.readFileSync('frontend/tracker-ui.js','utf8').replace(/^import .*;$/gm,'');
 assert.match(app,/data-page="tracker">Flight Tracker/);
 assert.doesNotMatch(app,/data-page="acars">/);
 assert.match(app,/mountTrackerSettings/);
