@@ -26,6 +26,10 @@ UTC = timezone.utc
 DB_DEFAULT = '/opt/aerodrome/aircraft_history.db'
 MAX_WINDOW_SECONDS = 12 * 366 * 86400
 MAX_ROWS = 5_000_000  # guardrail; raw observations are never loaded
+# Keep each indexed history read comfortably below SQLite's safety deadline.
+# A week is small enough even when the receiver sees a high aircraft density.
+_PATTERN_QUERY_CHUNK_SECONDS = 7 * 86400
+_COVERAGE_QUERY_CHUNK_SECONDS = 31 * 86400
 SESSION_GAP = 30 * 60
 # Carrier callsign prefixes observed on the receiver; inference is limited to
 # aircraft Aerodrome itself categorises as commercial. This is a conservative,
@@ -346,22 +350,36 @@ def _put_cached(key: tuple, result: dict) -> None:
 def minute_samples_by_utc_hour(start: int, end: int) -> dict[int, int]:
     """Available Aerodrome concurrency samples, not a guaranteed uptime log.
 
-    Group inside SQLite so Python never receives years of minute-level rows.
-    This is strictly a read from Aerodrome's pre-existing minute table.
+    Aggregate bounded, indexed date ranges inside SQLite. Chunk totals are
+    combined by UTC hour, including an hour split across adjacent chunks.
+    Python receives only one value per populated hour, never minute rows.
+    Aerodrome remains strictly read-only.
     """
     if end <= start:
         return {}
+    result: dict[int, int] = {}
     with closing(connection()) as db:
-        try:
-            rows = db.execute("""SELECT (minute_bucket / 3600) * 3600 AS hour,
-                  COUNT(*) AS samples FROM concurrent_minute
-                  WHERE minute_bucket >= ? AND minute_bucket < ?
-                  GROUP BY (minute_bucket / 3600)""", (start, end))
-            return {int(row[0]): int(row[1]) for row in rows}
-        except sqlite3.OperationalError as exc:
-            if 'interrupted' in str(exc).lower():
-                raise DataError('Collection coverage query was too slow; choose a shorter period.') from exc
-            raise DataError('Could not read collection coverage: ' + str(exc)) from exc
+        chunk_start = start
+        while chunk_start < end:
+            chunk_end = min(chunk_start + _COVERAGE_QUERY_CHUNK_SECONDS, end)
+            deadline = monotonic() + 7.0
+            db.set_progress_handler(
+                lambda deadline=deadline: 1 if monotonic() > deadline else 0,
+                15000)
+            try:
+                rows = db.execute("""SELECT (minute_bucket / 3600) * 3600 AS hour,
+                      COUNT(*) AS samples FROM concurrent_minute
+                      WHERE minute_bucket >= ? AND minute_bucket < ?
+                      GROUP BY (minute_bucket / 3600)""", (chunk_start, chunk_end))
+                for row in rows:
+                    hour = int(row[0])
+                    result[hour] = result.get(hour, 0) + int(row[1])
+            except sqlite3.OperationalError as exc:
+                if 'interrupted' in str(exc).lower():
+                    raise DataError('Collection coverage query was too slow; choose a shorter period.') from exc
+                raise DataError('Could not read collection coverage: ' + str(exc)) from exc
+            chunk_start = chunk_end
+    return result
 
 
 def coverage_eligible(key: str, unit: str, start: int, end: int,
