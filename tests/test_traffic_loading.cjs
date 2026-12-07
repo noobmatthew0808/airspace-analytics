@@ -24,4 +24,8 @@ assert.match(app, /patternRefreshInterval=300000/,
   'Visible Traffic patterns should refresh every five minutes');
 assert.match(loader, /localStorage\.setItem\(cacheKey,JSON\.stringify/,
   'Fresh aggregate values should replace the browser-local snapshot');
+assert.match(loader, /AirspaceCalendar\.render\(response\.series,\{level:mode,year,month,metric:filters\.metric\}\)/,
+  'Calendar rendering should use the selected Traffic metric');
+assert.match(loader, /renderMonthRanking\(response\.series,filters\.metric\)/,
+  'Calendar day rankings should use the selected Traffic metric');
 console.log('PASS: Traffic secondary panels load independently and isolate errors.');
