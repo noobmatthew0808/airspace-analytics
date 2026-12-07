@@ -455,15 +455,18 @@ def analyze(args: dict[str, str]) -> dict[str, Any]:
         _DB_SEM.release()
 
 
+_ROUTE_CACHE_JOIN = 'LEFT JOIN route_cache r ON r.callsign=h.callsign'
+
+
 def _analyze_uncached(start: int, end: int, preset: str, metric: str, group: str, flt: dict) -> dict:
     # Read hour summaries rather than every 10-second observation. A four-hour
     # lookback helps detect sessions already in progress at the left boundary.
     from_hour = (start // 3600)*3600
     until_hour = ((end-1)//3600)*3600 + 3600
     lookback = 4 * 3600
-    base = '''FROM sightings_hourly h
+    base = f'''FROM sightings_hourly h
         LEFT JOIN seen_aircraft a ON a.icao=h.icao
-        LEFT JOIN (SELECT callsign, MAX(airline) AS airline FROM route_cache GROUP BY callsign) r ON r.callsign=h.callsign'''
+        {_ROUTE_CACHE_JOIN}'''
     where = ['h.hour_bucket >= ?', 'h.hour_bucket < ?']
     values: list[Any] = [from_hour-lookback, until_hour]
     if flt['category'] != 'all':
@@ -1056,10 +1059,10 @@ def _patterns_uncached(start,end,metric,flt,excluded_dates=frozenset()):
     # Resolve carrier callsigns in Python, in the same way as Traffic.
     if flt['icao']!='all':
         w.append('h.icao = ?');v.append(flt['icao'])
-    sql='''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign,
+    sql=f'''SELECT h.icao,h.hour_bucket,h.sighting_count,h.first_seen_at,h.last_seen_at,h.callsign,
        a.category,a.operator,r.airline
        FROM sightings_hourly h LEFT JOIN seen_aircraft a ON a.icao=h.icao
-       LEFT JOIN (SELECT callsign, MAX(airline) AS airline FROM route_cache GROUP BY callsign) r ON r.callsign=h.callsign
+       {_ROUTE_CACHE_JOIN}
        WHERE '''+' AND '.join(w)+' ORDER BY h.hour_bucket,h.icao'
     hours=defaultdict(_new_unit)
     last_seen={}
