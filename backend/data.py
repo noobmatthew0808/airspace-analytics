@@ -1190,6 +1190,7 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
             row_count+=1
             if row_count>MAX_ROWS:
                 raise DataError('Too much data for one pattern request. Narrow the range.')
+            sighting_count=int(row['sighting_count'] or 0)
             session=remember_session(row)
             row=next(rows,None)
             if session is None:
@@ -1197,7 +1198,7 @@ def _patterns_uncached_unfiltered(start,end,metric,flt,excluded_dates=frozenset(
             icao,first,last,new=session
             if last<start or first>=end:
                 continue
-            hour_observations+=int(session and 0 or 0)  # incremented below from the source row
+            hour_observations+=sighting_count
             # sightings_hourly has PRIMARY KEY (icao, hour_bucket), so each
             # qualifying row is one distinct aircraft for this UTC hour.
             hour_aircraft+=1
