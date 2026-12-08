@@ -320,7 +320,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
  .launcher-card-main{min-height:66px;padding:10px}
  .launcher-card .launcher-link-icon{width:43px;height:43px;flex-basis:43px}
  .launcher-link-icon img{width:32px;height:32px;inset:5px}
- .launcher-sub-links{margin-left:65px}
+ .launcher-sub-links{margin-left:48px;margin-right:9px;gap:4px}.launcher-sub-link{font-size:10px;padding:5px 6px;gap:4px}
  .shortcut-edit-main{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
@@ -479,7 +479,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
  .network-switch-buttons{display:flex;gap:7px}
  .network-switch-buttons>.btn{flex:1 1 0;min-width:0}
 }
-@media(max-width:350px){.settings-api-tabs .settings-tab{font-size:9px;padding-left:2px;padding-right:2px}}
+@media(max-width:350px){.settings-api-tabs .settings-tab{font-size:9px;padding-left:2px;padding-right:2px}.launcher-sub-links{margin-left:44px;margin-right:8px;gap:3px}.launcher-sub-link{font-size:9px;padding:4px 5px;gap:3px}}
 
 /* Shortcut editor only: keep web addresses prominent and local details optional. */
 .shortcut-edit-row .shortcut-edit-main{grid-template-columns:repeat(2,minmax(0,1fr))}
