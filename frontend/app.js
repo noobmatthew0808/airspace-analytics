@@ -973,13 +973,13 @@ function renderActivityCalendar(series,selection,filters,freshness){
  $$('[data-heat-month]',$('#heatmap')).forEach(button=>button.onclick=()=>{
   const [year,month]=button.dataset.heatMonth.split('-').map(Number);
   state.heatYear=year;state.heatMonth=month;state.heatScope='month';persist();activityCalendarMode='calendar';
-  $('#heatmap').innerHTML=loading('Loading this month�');
+  $('#heatmap').innerHTML=loading('Loading this month…');
   loadActivityCalendar(renderId,filters).catch(()=>{});
  });
  const back=$('[data-heat-back]',$('#heatmap'));
  if(back)back.onclick=()=>{
   delete state.heatMonth;state.heatScope='year';persist();activityCalendarMode='calendar';
-  $('#heatmap').innerHTML=loading('Loading this year�');
+  $('#heatmap').innerHTML=loading('Loading this year…');
   loadActivityCalendar(renderId,filters).catch(()=>{});
  };
  const toggle=$('[data-heat-graph]',$('#heatmap'));
@@ -1004,8 +1004,8 @@ async function loadActivityCalendar(rid,filters){
  if(activityCalendarRefreshTimer){clearTimeout(activityCalendarRefreshTimer);activityCalendarRefreshTimer=0}
  const request=++activityCalendarRequestId,selection=calendarSelection(),cacheKey=calendarSnapshotKey(selection,filters);
  const saved=readCalendarSnapshot(cacheKey);
- if(saved)renderActivityCalendar(saved.series,selection,filters,'� cached � updating');
- else{const range=$('#heatmapRange');if(range)range.textContent='Loading activity calendar�';}
+ if(saved)renderActivityCalendar(saved.series,selection,filters,'· cached · updating');
+ else{const range=$('#heatmapRange');if(range)range.textContent='Loading activity calendar…';}
  const nowUK=new Date().toLocaleString('sv-SE',{timeZone:'Europe/London'}).replace(' ','T');
  let response={series:[]};
  try{
@@ -1025,12 +1025,12 @@ async function loadActivityCalendar(rid,filters){
   if(rid!==renderId||request!==activityCalendarRequestId)return;
   const fresh={series:Array.isArray(response.series)?response.series:[]};
   try{localStorage.setItem(cacheKey,JSON.stringify({...fresh,savedAt:Date.now()}))}catch{}
-  renderActivityCalendar(fresh.series,selection,filters,'� live');
+  renderActivityCalendar(fresh.series,selection,filters,'· live');
   scheduleActivityCalendarRefresh(rid,filters);
   return response;
  }catch(error){
   if(rid===renderId&&request===activityCalendarRequestId&&currentPage==='explore'){
-   if(saved){const range=$('#heatmapRange');if(range)range.textContent='� cached � retrying';}
+   if(saved){const range=$('#heatmapRange');if(range)range.textContent='· cached · retrying';}
    else{$('#heatmap').innerHTML=safeError(error);const range=$('#heatmapRange');if(range)range.textContent='';}
    scheduleActivityCalendarRefresh(rid,filters,30000);
   }
@@ -1097,16 +1097,16 @@ async function fillPatterns(rid,a,calendarPromise){
     if(rid!==renderId||run!==patternsRequestId)return;
     if(all._cache_stale===true){
      if(!hasData){renderPatternStats(all);hasData=true}
-     const status=$('#patternFreshness');if(status)status.textContent='� cached � updating';
+     const status=$('#patternFreshness');if(status)status.textContent='· cached · updating';
      schedule(30000);return;
     }
     renderPatternStats(all);hasData=true;
     try{localStorage.setItem(cacheKey,JSON.stringify({savedAt:Date.now(),weekday:all.weekday,hourly:all.hourly}))}catch{}
-    const status=$('#patternFreshness');if(status)status.textContent='� all time';
+    const status=$('#patternFreshness');if(status)status.textContent='· all time';
     schedule(patternRefreshInterval);
    }catch(error){
     if(rid!==renderId||run!==patternsRequestId)return;
-    if(hasData){const status=$('#patternFreshness');if(status)status.textContent='� cached � retrying'}
+    if(hasData){const status=$('#patternFreshness');if(status)status.textContent='· cached · retrying'}
     schedule(30000);
     if(!hasData)throw error;
    }
