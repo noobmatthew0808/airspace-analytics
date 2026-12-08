@@ -15,6 +15,11 @@ class SettingsNavigationTests(unittest.TestCase):
         for tab in ('network', 'readings', 'performance', 'healthchecks'):
             self.assertIn("settingsTabPanel('" + tab + "'", markup)
         self.assertIn("settingsTabsMarkup(serverStatusTabs,'server')", markup)
+        self.assertIn("settingsTabsMarkup(apiSettingsTabs,'api')", markup)
+        for tab in ('adsb', 'skylink', 'reference', 'tracker', 'acars'):
+            self.assertIn("settingsTabPanel('" + tab + "'", markup)
+        self.assertIn("['skylink','SkyLink','SkyLink']", app)
+        self.assertIn("['reference','Reference','Aircraft reference databases']", app)
         self.assertIn('id="appStoreAddForm"', app)
         self.assertIn('id="appStoreEntries"', app)
         self.assertIn("['appstore','Apps','App Store Monitoring']", app)
@@ -54,8 +59,19 @@ class SettingsNavigationTests(unittest.TestCase):
     def test_healthcheck_status_loads_directly_in_its_tab(self):
         app = (ROOT / 'frontend/app.js').read_text(encoding='utf-8')
         self.assertNotIn('healthchecksFold', app)
-        self.assertIn("if(!category&&id==='healthchecks')refreshHealthchecks()", app)
+        self.assertIn("if(server&&id==='healthchecks')refreshHealthchecks()", app)
         self.assertIn("serverStatusSection==='healthchecks')refreshHealthchecks()", app)
+
+    def test_healthcheck_last_downtime_is_visible_without_opening_details(self):
+        app = (ROOT / 'frontend/app.js').read_text(encoding='utf-8')
+        self.assertIn("const latest=incidents[0]", app)
+        self.assertIn("'Last downtime: '+hcDate(latest.started_at)", app)
+        self.assertIn('class="hc-check-heading"', app)
+
+    def test_api_provider_spacing_and_app_store_title_gap_are_explicit(self):
+        css = (ROOT / 'frontend/styles.css').read_text(encoding='utf-8')
+        self.assertIn('.api-settings-stack .foldout{margin:0}', css)
+        self.assertIn('.app-store-entry>.settings-monitor-content{padding-top:8px}', css)
 
 
 if __name__ == '__main__':
