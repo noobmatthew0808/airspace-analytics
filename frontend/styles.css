@@ -288,7 +288,8 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .launcher-card .brand-aqua{color:var(--aqua)}.launcher-card .brand-teal{color:#5fe9db}.launcher-card .brand-violet{color:#bb9fff}
 .launcher-card .brand-blue{color:#8fb7ff}.launcher-card .brand-amber{color:#ffb64a}.launcher-card .brand-gold{color:#ffc94a}
 .launcher-card .brand-green{color:#49db98}.launcher-card .brand-sky{color:#8fd9ff}.launcher-card .brand-navy{color:#98baf1}
-.launcher-sub-link{margin:0 13px 11px 73px;display:inline-flex;gap:6px;align-items:center;font-size:11px;font-weight:700;border:1px solid var(--line2);border-radius:7px;padding:6px 8px;color:var(--muted);background:var(--panel2)}
+.launcher-sub-links{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 13px 11px 73px}
+.launcher-sub-link{margin:0;display:inline-flex;gap:6px;align-items:center;font-size:11px;font-weight:700;border:1px solid var(--line2);border-radius:7px;padding:6px 8px;color:var(--muted);background:var(--panel2)}
 .launcher-sub-link:hover{color:var(--aqua);border-color:var(--aqua)}
 .launcher-card.disabled{opacity:.5}
 .launcher-card.disabled .launcher-card-main{cursor:default}
@@ -319,7 +320,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
  .launcher-card-main{min-height:66px;padding:10px}
  .launcher-card .launcher-link-icon{width:43px;height:43px;flex-basis:43px}
  .launcher-link-icon img{width:32px;height:32px;inset:5px}
- .launcher-sub-link{margin-left:65px}
+ .launcher-sub-links{margin-left:65px}
  .shortcut-edit-main{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
@@ -367,6 +368,9 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .hc-check summary::-webkit-details-marker{display:none}
 .hc-check-top{display:flex;align-items:center;gap:10px;min-width:0}
 .hc-check-top strong{font-size:12px;min-width:0;overflow-wrap:anywhere;flex:1}
+.hc-check-heading{display:grid;gap:4px;flex:1;min-width:0}
+.hc-check-heading strong{flex:none}
+.hc-check-heading small{font-size:10px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere}
 .hc-check-top svg{color:var(--muted)}
 .hc-check[open] .hc-check-top svg{transform:rotate(90deg)}
 .hc-check-content{border-top:1px solid var(--line);padding-top:11px;margin-top:11px}
@@ -424,6 +428,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .settings-tabs{display:grid;align-items:stretch;gap:5px;min-width:0;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:visible}
 .settings-category-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
 .settings-subtabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.settings-api-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
 .settings-tab{width:100%;min-width:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);padding:8px 6px;font-size:11px;font-weight:700;white-space:nowrap;text-align:center;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
 .settings-tab:hover{color:var(--text);border-color:var(--line2)}
 .settings-tab[aria-selected=true]{background:var(--panel3);border-color:var(--line2);color:var(--aqua)}
@@ -444,6 +449,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .settings-monitor-card[open]>.settings-monitor-summary>svg{transform:rotate(90deg)}
 .settings-monitor-content{padding:0 12px 12px}
 .settings-monitor-content .auth-box{margin-top:0}
+.app-store-entry>.settings-monitor-content{padding-top:8px}
 .app-store-manager{display:grid;gap:10px;min-width:0}
 .app-store-add-form{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:9px;padding:12px;background:var(--panel);border:1px solid var(--line);border-radius:11px}
 .app-store-add-form .field{min-width:0;margin:0}
@@ -457,12 +463,14 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .update-progress.is-complete{color:var(--aqua)}
 .api-settings-stack{display:grid;gap:9px}
 .api-settings-stack>div{min-width:0}
+.api-settings-stack .foldout{margin:0}
 .api-settings-stack .alert-config{margin:0}
 @media(max-width:700px){
  .settings-tabs{gap:3px;padding:4px}
  .settings-tab{padding:8px 4px;font-size:10px}
  .settings-subtabs{margin-top:11px}
  .settings-monitor-content{padding:0 8px 8px}
+ .app-store-entry>.settings-monitor-content{padding-top:8px}
  .app-store-add-form{grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px}
  .app-store-add-form>.btn{padding:8px 9px;white-space:nowrap}
  .auth-box .setting-actions{flex-wrap:nowrap;gap:6px}
@@ -471,6 +479,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
  .network-switch-buttons{display:flex;gap:7px}
  .network-switch-buttons>.btn{flex:1 1 0;min-width:0}
 }
+@media(max-width:350px){.settings-api-tabs .settings-tab{font-size:9px;padding-left:2px;padding-right:2px}}
 
 /* Shortcut editor only: keep web addresses prominent and local details optional. */
 .shortcut-edit-row .shortcut-edit-main{grid-template-columns:repeat(2,minmax(0,1fr))}

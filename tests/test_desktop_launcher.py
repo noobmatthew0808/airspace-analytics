@@ -32,5 +32,14 @@ class TestDesktopLauncher(unittest.TestCase):
                       'saveLinks', 'restoreLinks'):
             self.assertIn(token,self.js)
 
+    def test_two_homepage_shortcuts_share_a_wrapping_inline_row(self):
+        self.assertIn('class="launcher-sub-links"', self.js)
+        self.assertIn('.launcher-sub-links{display:flex;flex-wrap:wrap', self.css)
+
+    def test_new_aggregator_shortcuts_get_domain_logos(self):
+        for domain in ('planespotters.net', 'hpradar.com', 'adsb.win',
+                       'flyoverhead.com', 'avdelphi.com'):
+            self.assertIn(domain, self.js)
+
 if __name__ == '__main__':
     unittest.main()

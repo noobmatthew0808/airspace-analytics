@@ -489,7 +489,7 @@ function icon(name,size=18){
 const pages=[['explore','Traffic','chart'],['live','Live ADS-B','terminal'],['alerts','Alerts','bell'],['flights','Flights','plane'],['tracker','Flight Tracker','plane'],['database','Database','database'],['settings','Settings','settings']];
 const names={home:'Launcher',...Object.fromEntries(pages.map(x=>[x[0],x[1]]))};
 let currentPage='home',currentChart='line',currentAnalytics=null,latestOverview=null,healthInfo=null,activeTimer=null,renderId=0;
-let settingsSection='overview',serverStatusSection='network';
+let settingsSection='overview',serverStatusSection='network',apiSettingsSection='adsb';
 const zoomHistory=[];
 // One-time migration: old v1.5 range preferences should not replace the new yearly entry point.
 if(!localStorage.getItem('airspace-v16-started')){
@@ -534,9 +534,11 @@ function title(eyebrow,heading,subtitle='',accessory=''){return `<div class="pag
 function stat(label,value,meta,ic='chart'){return `<article class="stat-card"><div class="stat-label"><span>${esc(label)}</span><span class="stat-icon">${icon(ic)}</span></div><div class="stat-value">${value}</div><div class="stat-meta">${meta}</div></article>`}
 function section(h,sub='',right=''){return `<div class="section-heading"><div><h2>${h}</h2>${sub?`<p>${sub}</p>`:''}</div>${right}</div>`}
 const primaryAnalytics={name:'Airspace Analytics',id:'analytics',sub:'Explore your aircraft history',group:'stats',icon:'chart',brand:'AA',logoSrc:'/favicon.svg',tone:'aqua'};
+const launcherLogoDomains={planespottersnet:'planespotters.net',hpradar:'hpradar.com',adsbwin:'adsb.win',flyoverhead:'flyoverhead.com',avdelphi:'avdelphi.com'};
 function branding(it){
  const initials=String(it.brand||it.name?.replace(/[^a-zA-Z0-9]/g,'').slice(0,2)||'↗').slice(0,4).toUpperCase();
- const domain=String(it.logoDomain||'').trim();
+ const nameKey=String(it.name||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const domain=String(it.logoDomain||launcherLogoDomains[nameKey]||'').trim();
  const logo=/^[a-z0-9.-]+\.[a-z]{2,}$/i.test(domain)?`<img src="https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128" alt="" loading="lazy" decoding="async" onerror="this.remove()">`:'';
  const selfLogo=/^\/[a-z0-9/_-]+\.svg$/i.test(it.logoSrc||'')?`<img src="${esc(it.logoSrc)}" alt="" loading="lazy" onerror="this.remove()">`:'';
  const officialLogo=it.id==='aerodrome'?'<img src="/brand/aerodrome.svg" alt="" loading="lazy" onerror="this.remove()">':
@@ -547,10 +549,11 @@ function launcherEntry(it,primary=false){
  const destination=primary?'/analytics#explore':hrefFor(it);
  const secondary=!primary&&it.extraLabel?hrefFor({url:it.extraUrl||'',port:it.extraPort||it.port,path:it.extraPath||'/' }):null;
  const third=!primary&&it.thirdLabel?hrefFor({url:it.thirdUrl||'',port:it.thirdPort||'',path:it.thirdPath||'/'}):null;
+ const shortcuts=[secondary?`<a class="launcher-sub-link" href="${esc(secondary)}" target="_blank" rel="noopener noreferrer">${icon('map',14)} ${esc(it.extraLabel)} ${icon('external',12)}</a>`:'',third?`<a class="launcher-sub-link" href="${esc(third)}" target="_blank" rel="noopener noreferrer">${icon('radar',14)} ${esc(it.thirdLabel)} ${icon('external',12)}</a>`:''].filter(Boolean);
  return `<div class="launcher-card ${primary?'launcher-primary':''} ${!destination?'disabled':''}">
    <a class="launcher-card-main" ${destination?`href="${esc(destination)}" ${primary?'':'target="_blank" rel="noopener noreferrer"'}`:'aria-disabled="true"'}>
      ${branding(it)}<span class="launcher-link-text"><strong>${esc(it.name)}</strong><small>${esc(it.sub||'Open website')}</small></span><span class="launcher-link-arrow">${icon(primary?'chevron':'external',16)}</span>
-   </a>${secondary?`<a class="launcher-sub-link" href="${esc(secondary)}" target="_blank" rel="noopener noreferrer">${icon('map',14)} ${esc(it.extraLabel)} ${icon('external',12)}</a>`:''}${third?`<a class="launcher-sub-link" href="${esc(third)}" target="_blank" rel="noopener noreferrer">${icon('radar',14)} ${esc(it.thirdLabel)} ${icon('external',12)}</a>`:''}
+   </a>${shortcuts.length?`<div class="launcher-sub-links">${shortcuts.join('')}</div>`:''}
  </div>`;
 }
 function launcherGroup(heading,items,primary=false){return `<section class="launcher-section"><h2>${esc(heading)}</h2><div class="launcher-list">${primary?launcherEntry(primaryAnalytics,true):''}${items.map(it=>launcherEntry(it)).join('')}</div></section>`}
@@ -1728,11 +1731,13 @@ function hcCheckCard(c){
   ['Pings recorded',c.ping_count===undefined||c.ping_count===null?'—':String(c.ping_count)]
  ];
  const incidents=Array.isArray(c.outages)?c.outages:[];
+ const latest=incidents[0];
+ const downtime=latest?'Last downtime: '+hcDate(latest.started_at)+(latest.ongoing?' · Ongoing':''):c.history_error?'Last downtime unavailable':'No downtime in available history';
  const incidentMarkup=incidents.length?incidents.map(x=>
   '<div class="hc-incident"><div><strong>'+esc(hcDate(x.started_at))+'</strong><small class="muted">'+
   (x.ongoing?'Ongoing outage':'Recovered '+esc(hcDate(x.ended_at)))+'</small></div><span>'+esc(hcDuration(x.duration_seconds))+'</span></div>'
  ).join(''):'<p class="tiny muted">No outages found in the available history.</p>';
- return '<details class="hc-check" data-hc-name="'+esc(c.name)+'"><summary class="hc-check-top"><strong>'+esc(c.name)+'</strong><span class="chip '+tone+'">'+esc(tag)+'</span>'+icon('chevron',15)+'</summary>'+
+ return '<details class="hc-check" data-hc-name="'+esc(c.name)+'"><summary class="hc-check-top"><span class="hc-check-heading"><strong>'+esc(c.name)+'</strong><small>'+esc(downtime)+'</small></span><span class="chip '+tone+'">'+esc(tag)+'</span>'+icon('chevron',15)+'</summary>'+
   '<div class="hc-check-content"><div class="hc-metrics">'+stats.map(x=>'<div class="hc-metric"><small>'+esc(x[0])+'</small><strong>'+esc(x[1])+'</strong></div>').join('')+'</div>'+
   '<div class="hc-section-title">Downtime history</div><div class="hc-incidents">'+incidentMarkup+'</div>'+
   (c.history_error?'<p class="tiny muted">'+esc(c.history_error)+'</p>':'')+
@@ -1761,21 +1766,25 @@ async function refreshHealthchecks(force=false){
 
 const settingsCategories=[['overview','Overview','Overview'],['apis','APIs','APIs'],['server','Server','Server Status'],['updates','Updates','Website Updates'],['appstore','Apps','App Store Monitoring']];
 const serverStatusTabs=[['network','Network','Network'],['readings','Live','Live readings'],['performance','Cooling','Performance & Cooling'],['healthchecks','Health','Health checks']];
+const apiSettingsTabs=[['adsb','ADS-B','ADS-B providers'],['skylink','SkyLink','SkyLink'],['reference','Reference','Aircraft reference databases'],['tracker','Tracker','Flight Tracker providers'],['acars','ACARS','ACARS providers']];
 function settingsTabsMarkup(items,kind){
- const selected=kind==='category'?settingsSection:serverStatusSection;
- const attr=kind==='category'?'data-settings-category':'data-server-tab';
- const cls=kind==='category'?'settings-category-tab':'server-status-tab';
- const label=kind==='category'?'Settings sections':'Server status sections';
- const prefix=kind==='category'?'settings-panel-':'server-panel-';
- return '<div class="settings-tabs '+(kind==='server'?'settings-subtabs':'settings-category-tabs')+'" role="tablist" aria-label="'+label+'">'+items.map(([id,text,fullText])=>{
+ const category=kind==='category',server=kind==='server';
+ const selected=category?settingsSection:server?serverStatusSection:apiSettingsSection;
+ const attr=category?'data-settings-category':server?'data-server-tab':'data-api-tab';
+ const cls=category?'settings-category-tab':server?'server-status-tab':'api-settings-tab';
+ const label=category?'Settings sections':server?'Server status sections':'API sections';
+ const prefix=category?'settings-panel-':server?'server-panel-':'api-panel-';
+ const tabClass=server?'settings-subtabs':category?'settings-category-tabs':'settings-api-tabs';
+ return '<div class="settings-tabs '+tabClass+'" role="tablist" aria-label="'+label+'">'+items.map(([id,text,fullText])=>{
   const active=selected===id;
   return '<button type="button" class="settings-tab '+cls+'" '+attr+'="'+id+'" role="tab" aria-label="'+esc(fullText||text)+'" title="'+esc(fullText||text)+'" aria-selected="'+active+'" aria-controls="'+prefix+id+'" tabindex="'+(active?'0':'-1')+'">'+text+'</button>';
  }).join('')+'</div>';
 }
 function settingsTabPanel(id,body,kind='category'){
- const active=kind==='category'?settingsSection===id:serverStatusSection===id;
- const attr=kind==='category'?'data-settings-panel':'data-server-panel';
- const prefix=kind==='category'?'settings-panel-':'server-panel-';
+ const category=kind==='category',server=kind==='server';
+ const active=category?settingsSection===id:server?serverStatusSection===id:apiSettingsSection===id;
+ const attr=category?'data-settings-panel':server?'data-server-panel':'data-api-panel';
+ const prefix=category?'settings-panel-':server?'server-panel-':'api-panel-';
  return '<section class="settings-tab-panel" id="'+prefix+id+'" '+attr+'="'+id+'" role="tabpanel" '+(active?'':'hidden')+'>'+body+'</section>';
 }
 function settingsMarkup(){
@@ -1784,7 +1793,12 @@ function settingsMarkup(){
   settingsRow('Excluded days','Dates omitted from Traffic averages',averageExclusionSettings())+
   settingsRow('Aerodrome database','Read-only receiver history','<a id="databaseInfo" class="database-hitbox" href="/analytics#database" title="Open database" aria-label="Browse database">'+loading()+'</a>');
  const apis='<div class="settings-panel-heading"><h2>APIs</h2><p>Aircraft identity, positions, flight status, and datalink messages.</p></div>'+
-  '<div class="api-settings-stack"><div id="settingsAdsbProviders"></div><div id="settingsSkyLink"></div><div id="settingsReferenceSources"></div><div id="settingsTrackerProviders"></div><div id="settingsAcarsProviders"></div></div>';
+  settingsTabsMarkup(apiSettingsTabs,'api')+'<div class="api-settings-stack">'+
+  settingsTabPanel('adsb','<div id="settingsAdsbProviders"></div>','api')+
+  settingsTabPanel('skylink','<div id="settingsSkyLink"></div>','api')+
+  settingsTabPanel('reference','<div id="settingsReferenceSources"></div>','api')+
+  settingsTabPanel('tracker','<div id="settingsTrackerProviders"></div>','api')+
+  settingsTabPanel('acars','<div id="settingsAcarsProviders"></div>','api')+'</div>';
  const server='<div class="settings-panel-heading"><h2>Server Status</h2><p>Network connection, live readings, performance controls, and uptime checks.</p></div>'+
   settingsTabsMarkup(serverStatusTabs,'server')+
   settingsTabPanel('network',networkStatusMarkup(),'server')+
@@ -1802,19 +1816,20 @@ function settingsMarkup(){
 }
 function bindSettingsTabs(){
  const activate=(kind,id)=>{
-  const category=kind==='category',items=category?settingsCategories:serverStatusTabs;
+  const category=kind==='category',server=kind==='server',items=category?settingsCategories:server?serverStatusTabs:apiSettingsTabs;
   if(!items.some(item=>item[0]===id))id=items[0][0];
-  if(category)settingsSection=id;else serverStatusSection=id;
-  const buttonAttr=category?'data-settings-category':'data-server-tab';
-  const panelAttr=category?'data-settings-panel':'data-server-panel';
+  if(category)settingsSection=id;else if(server)serverStatusSection=id;else apiSettingsSection=id;
+  const buttonAttr=category?'data-settings-category':server?'data-server-tab':'data-api-tab';
+  const panelAttr=category?'data-settings-panel':server?'data-server-panel':'data-api-panel';
   $$('['+buttonAttr+']').forEach(button=>{const active=button.getAttribute(buttonAttr)===id;button.setAttribute('aria-selected',String(active));button.tabIndex=active?0:-1});
   $$('['+panelAttr+']').forEach(panel=>{panel.hidden=panel.getAttribute(panelAttr)!==id});
   if(category&&id==='appstore')refreshAppStoreUpdates();
-  if(!category&&id==='healthchecks')refreshHealthchecks();
+  if(server&&id==='healthchecks')refreshHealthchecks();
  };
  $$('[data-settings-category]').forEach(button=>button.onclick=()=>activate('category',button.dataset.settingsCategory));
  $$('[data-server-tab]').forEach(button=>button.onclick=()=>activate('server',button.dataset.serverTab));
- activate('category',settingsSection);activate('server',serverStatusSection);
+ $$('[data-api-tab]').forEach(button=>button.onclick=()=>activate('api',button.dataset.apiTab));
+ activate('category',settingsSection);activate('server',serverStatusSection);activate('api',apiSettingsSection);
 }
 function updateProgressText(status){
  if(status.state==='complete')return status.detail||'Website restarted. Update complete.';

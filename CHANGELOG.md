@@ -1,3 +1,9 @@
+# v1.10.79 — Refine Settings tabs and launcher links
+
+- Give each API family its own compact tab, reduce ADS-B provider spacing, and separate App Store detail cards from their clickable titles.
+- Show the most recent recorded Healthchecks downtime in each check summary.
+- Keep homepage secondary links together in a wrapping row and show favicons for Planespotters, HPRadar, adsb.win, Fly Overhead, and AvDelphi shortcuts.
+
 # v1.10.78 — Expand App Store and feeder shortcuts
 
 - Let Settings monitor multiple Apple App Store links, check them individually, and reuse the existing ntfy topic for release alerts.
