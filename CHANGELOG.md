@@ -1,3 +1,9 @@
+# v1.10.81 — Speed up the Traffic month view and fix the Planespotters logo
+
+- Render a saved activity calendar immediately, start its refresh before the main chart, and refresh it in the background every five minutes.
+- Switch the monthly activity calendar and daily ranking table in place.
+- Match the Planespotters shortcut's display name to its favicon domain so the logo loads instead of showing initials.
+
 # v1.10.80 — Fit paired launcher links on phones
 
 - Keep pairs of short homepage shortcuts side by side on narrow phones, with tighter spacing for the smallest screens and wrapping for longer labels.

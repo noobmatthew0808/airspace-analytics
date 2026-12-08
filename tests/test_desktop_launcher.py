@@ -39,9 +39,14 @@ class TestDesktopLauncher(unittest.TestCase):
         self.assertIn('.launcher-sub-link{font-size:10px;padding:5px 6px;gap:4px}', self.css)
 
     def test_new_aggregator_shortcuts_get_domain_logos(self):
-        for domain in ('planespotters.net', 'hpradar.com', 'adsb.win',
-                       'flyoverhead.com', 'avdelphi.com'):
+        for name, domain in (('planespotters', 'planespotters.net'),
+                             ('hpradar', 'hpradar.com'),
+                             ('adsbwin', 'adsb.win'),
+                             ('flyoverhead', 'flyoverhead.com'),
+                             ('avdelphi', 'avdelphi.com')):
             self.assertIn(domain, self.js)
+            self.assertIn(f"{name}:'{domain}'", self.js)
 
 if __name__ == '__main__':
     unittest.main()
+
