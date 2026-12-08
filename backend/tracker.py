@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 from pathlib import Path
 from contextlib import contextmanager, closing
-import json, os, re, sqlite3, threading, time, uuid
+import json, math, os, re, sqlite3, threading, time, uuid
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
@@ -29,6 +29,7 @@ STATUS_ALIASES={'scheduled':('Scheduled',0),'expected':('Scheduled',0),'unknown'
     'active':('Departed',4),'enroute':('Departed',4),'en route':('Departed',4),'airborne':('Departed',4),
     'inflight':('Departed',4),'in flight':('Departed',4),'approaching':('Departed',4),
     'landed':('Landed',5),'arrived':('Arrived',6),'completed':('Arrived',6),
+    'canceleduncertain':('Status uncertain',0),
     'canceled':('Cancelled',7),'cancelled':('Cancelled',7),'diverted':('Diverted',7)}
 _lock=threading.RLock()
 _started=False
@@ -284,12 +285,44 @@ def parse_aerodatabox(payload,s):
     if not isinstance(payload,list):return {}
     r=_one([x for x in payload if isinstance(x,dict) and _matches(s,x.get('number'),_dict(_dict(x.get('departure')).get('airport')).get('iata'),_dict(_dict(x.get('arrival')).get('airport')).get('iata'),_dict(_dict(x.get('departure')).get('scheduledTime')).get('local'))])
     if not r:return {}
-    out={}
+    out={};state=str(r.get('status') or '').strip().lower()
+    departed=state in ('departed','enroute','approaching','arrived')
+    arrived=state=='arrived'
     for pre,k in (('dep','departure'),('arr','arrival')):
         x=_dict(r.get(k))
         _put(out,**{pre+'_gate':x.get('gate'),pre+'_terminal':x.get('terminal')})
-        _clock(out,pre,_dict(x.get('scheduledTime')).get('local'),_dict(x.get('revisedTime')).get('local'))
-    _put(out,belt=_dict(r.get('arrival')).get('baggageBelt'),checkin=_dict(r.get('departure')).get('checkInDesk'),status=r.get('status'),registration=_dict(r.get('aircraft')).get('reg'),aircraft_type=_dict(r.get('aircraft')).get('model'),callsign=r.get('callSign'))
+        revised=_dict(x.get('revisedTime')).get('local')
+        predicted=_dict(x.get('predictedTime')).get('local')
+        runway=_dict(x.get('runwayTime')).get('local')
+        movement_complete=departed if pre=='dep' else arrived
+        _clock(out,pre,_dict(x.get('scheduledTime')).get('local'),'' if movement_complete else (revised or predicted),
+               revised if movement_complete and not runway else None)
+        if runway:
+            _put(out,**{pre+('_runway_actual' if movement_complete else '_runway_est'):runway})
+        _put(out,**{pre+'_runway':x.get('runway')})
+        if revised and runway and movement_complete and revised!=runway:
+            _put(out,**{pre+'_gate_actual':revised})
+        quality=x.get('quality')
+        if isinstance(quality,list):
+            _put(out,**{pre+'_data_quality':', '.join(q for q in quality if q in ('Basic','Live','Approximate'))})
+    _put(out,belt=_dict(r.get('arrival')).get('baggageBelt'),checkin=_dict(r.get('departure')).get('checkInDesk'),status=r.get('status'),registration=_dict(r.get('aircraft')).get('reg'),aircraft_hex=_dict(r.get('aircraft')).get('modeS'),aircraft_type=_dict(r.get('aircraft')).get('model'),callsign=r.get('callSign'),api_updated_at=_time(r.get('lastUpdatedUtc')))
+    location=_dict(r.get('location'))
+    lat,lon=location.get('lat'),location.get('lon')
+    if (isinstance(lat,(int,float)) and not isinstance(lat,bool) and math.isfinite(lat) and -90<=lat<=90
+            and isinstance(lon,(int,float)) and not isinstance(lon,bool) and math.isfinite(lon) and -180<=lon<=180):
+        out['live_latitude']=f'{lat:.5f}'
+        out['live_longitude']=f'{lon:.5f}'
+        altitude=_dict(location.get('altitude')).get('feet')
+        speed=_dict(location.get('groundSpeed')).get('kt')
+        track=_dict(location.get('trueTrack')).get('deg')
+        vsi=location.get('vsiFpm')
+        for key,value,suffix,digits in (
+            ('live_altitude_ft',altitude,'',0),('live_speed_kt',speed,'',0),
+            ('live_track_deg',track,'',0),('live_vsi_fpm',vsi,'',0)):
+            if isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value):
+                out[key]=str(round(value))
+        reported=_time(location.get('reportedAtUtc'))
+        if reported:out['live_reported_at']=reported
     return out
 def parse_board(payload,s,direction,day,now=None):
     now=time.time() if now is None else now
@@ -339,7 +372,8 @@ def _request(p,s,key,fields):
     if p=='airlabs':
         return parse_airlabs(_json('https://airlabs.co/api/v9/schedules?'+urlencode({'api_key':key,'flight_iata':flight,'dep_iata':s['origin'],'arr_iata':s['destination']})),s)
     if p=='aerodatabox':
-        return parse_aerodatabox(_json('https://api.aerodatabox.com/flights/Number/'+flight+'/'+day,key),s)
+        query=urlencode({'dateLocal':day,'dateLocalRole':'Departure','withLocation':'true'})
+        return parse_aerodatabox(_json('https://api.aerodatabox.com/flights/number/'+flight+'?'+query,key),s)
     if p=='weather':
         out={}
         airports=live_details._airports()

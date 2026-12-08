@@ -1,3 +1,10 @@
+# v1.10.82 — Expand AeroDataBox flight detail and tidy network/API panels
+
+- Use AeroDataBox's current single-day flight-number endpoint and request available live aircraft position, without requesting billable flight-plan detail.
+- Parse flight quality, revised/predicted movement times, runway assignments, aircraft identity, and validated live position fields; show position details and a map link in Flight Tracker.
+- Add AeroDataBox receiver credit management and feeder-credit information to the homepage, including a safe one-time migration for existing shortcuts.
+- Add breathing room below API family tabs and replace raw Wi-Fi rollback diagnostics with a clear status message.
+
 # v1.10.81 — Speed up the Traffic month view and fix the Planespotters logo
 
 - Render a saved activity calendar immediately, start its refresh before the main chart, and refresh it in the background every five minutes.

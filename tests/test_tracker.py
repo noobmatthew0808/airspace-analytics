@@ -3,6 +3,7 @@ import unittest
 from datetime import date,timedelta,datetime,timezone
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import parse_qs,urlsplit
 from backend import tracker as t
 
 class TrackerTests(unittest.TestCase):
@@ -102,6 +103,40 @@ class TrackerTests(unittest.TestCase):
            'arrival':{'airport':{'iata':'BTS'},'baggageBelt':'7'},'aircraft':{'reg':'G-TEST'}}
         self.assertEqual(t.parse_aerodatabox([r],self.s)['registration'],'G-TEST')
         self.assertFalse(t.parse_aerodatabox([r,r],self.s))
+    def test_aerodatabox_live_contract_fields_and_quality(self):
+        s=dict(self.s,flight='EY66',origin='LHR',destination='AUH')
+        r={'number':'EY66','status':'EnRoute','callSign':'ETD66',
+           'departure':{'airport':{'iata':'LHR'},'scheduledTime':{'local':self.day+'T19:20:00+00:00'},
+                        'revisedTime':{'local':self.day+'T19:32:00+00:00'},'runwayTime':{'local':self.day+'T19:45:00+00:00'},'runway':'27L',
+                        'gate':'10','terminal':'4','checkInDesk':'D','quality':['Live']},
+           'arrival':{'airport':{'iata':'AUH'},'scheduledTime':{'local':self.day+'T06:30:00+04:00'},
+                      'revisedTime':{'local':self.day+'T05:52:00+04:00'},'predictedTime':{'local':self.day+'T05:47:00+04:00'},'baggageBelt':'6','quality':['Basic']},
+           'aircraft':{'reg':'A6-XWG','modeS':'8966ce','model':'Airbus A350-1000'},
+           'lastUpdatedUtc':self.day+'T20:01:00Z',
+           'location':{'lat':25.25,'lon':54.65,'altitude':{'feet':37000},'groundSpeed':{'kt':451},
+                       'trueTrack':{'deg':112},'vsiFpm':-300,'reportedAtUtc':self.day+'T20:00:00Z'}}
+        out=t.parse_aerodatabox([r],s)
+        self.assertEqual(out['dep_gate_actual'],self.day+'T19:32:00+00:00')
+        self.assertEqual(out['dep_runway_actual'],self.day+'T19:45:00+00:00')
+        self.assertEqual(out['arr_est'],self.day+'T05:52:00+04:00')
+        self.assertEqual(out['arr_data_quality'],'Basic')
+        self.assertEqual(out['dep_runway'],'27L')
+        self.assertEqual(out['api_updated_at'],self.day+'T20:01:00+00:00')
+        self.assertEqual((out['aircraft_hex'],out['aircraft_type'],out['callsign']),('8966ce','Airbus A350-1000','ETD66'))
+        self.assertEqual((out['live_latitude'],out['live_longitude'],out['live_altitude_ft'],out['live_speed_kt'],out['live_track_deg']),('25.25000','54.65000','37000','451','112'))
+        self.assertNotIn('live_latitude',t.parse_aerodatabox([dict(r,location={'lat':91,'lon':54})],s))
+        self.assertFalse(t.parse_aerodatabox([dict(r,number='EY67')],s))
+        estimated=dict(r,status='Expected',arrival={**r['arrival'],'revisedTime':None})
+        self.assertEqual(t.parse_aerodatabox([estimated],s)['arr_est'],self.day+'T05:47:00+04:00')
+        self.assertEqual(t._status('CanceledUncertain'),('Status uncertain',0))
+    def test_aerodatabox_uses_current_single_day_endpoint_and_live_position(self):
+        with patch.object(t,'_json',return_value=[]) as get:
+            t._request('aerodatabox',self.s,'test_api_key',{})
+        url=get.call_args.args[0]
+        self.assertEqual(urlsplit(url).path,'/flights/number/BA123')
+        query=parse_qs(urlsplit(url).query)
+        self.assertEqual(query,{'dateLocal':[self.day],'dateLocalRole':['Departure'],'withLocation':['true']})
+        self.assertNotIn('withFlightPlan',query)
     def test_board_requires_current_feed_for_gate(self):
         stamp=datetime.fromisoformat(self.day+'T12:00:00+00:00').timestamp()
         d={'iata':'LGW','dir':'dep','date':self.day,'tz':'Europe/London','source':'feed','boardFetched':stamp,

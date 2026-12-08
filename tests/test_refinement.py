@@ -25,7 +25,7 @@ class SharedPreferencesTests(unittest.TestCase):
         first=self.migrate('browser-one',['2026-11-09'],[shortcut('existing'),shortcut('laptop')])
         second=self.migrate('browser-two',['2026-11-09','2026-11-24'],[shortcut('existing'),shortcut('phone')])
         self.assertEqual(second['excluded_days'],['2026-11-09','2026-11-24'])
-        self.assertEqual([x['id'] for x in second['links']],['existing','laptop','phone'])
+        self.assertEqual([x['id'] for x in second['links']],['existing','laptop','aerodatabox','phone'])
         self.assertEqual(shared_settings.read(),second)
         self.assertEqual(self.migrate('browser-two',[],[]),second)
     def test_removed_date_and_link_are_not_resurrected_by_old_browser(self):
@@ -71,7 +71,8 @@ class SharedPreferencesTests(unittest.TestCase):
         # Isolate the historical v1.10.33 correction; the v1.10.42 migration
         # and the combined upgrade are covered in test_launcher_feeders_v11042.
         state={'excluded_days':['2026-11-24'],'links':old,'revision':7,
-               'migrated':['browser-one'],'dates_initialized':True,'launcher_feeders_v11042':True}
+               'migrated':['browser-one'],'dates_initialized':True,'launcher_feeders_v11042':True,
+               'aerodatabox_receivers_v11082':True}
         with alerts.connect() as c:
             c.execute('INSERT INTO config(key,value) VALUES(?,?)',(shared_settings.KEY,json.dumps(state)))
         updated=shared_settings.read()
@@ -102,7 +103,7 @@ class SharedPreferencesTests(unittest.TestCase):
              'extraLabel':'Claim receiver','extraUrl':'https://radar.dataero.eu/contribute/connect','tone':'sky'}
         state={'excluded_days':['2026-11-24'],'links':[other,old],'revision':7,
                'migrated':['browser-one'],'dates_initialized':True,'feeder_links_v11033':True,
-               'launcher_feeders_v11042':True}
+               'launcher_feeders_v11042':True,'aerodatabox_receivers_v11082':True}
         with alerts.connect() as c:
             c.execute('INSERT INTO config(key,value) VALUES(?,?)',(shared_settings.KEY,json.dumps(state)))
         updated=shared_settings.read()

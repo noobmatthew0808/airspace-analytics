@@ -91,6 +91,7 @@ const defaultLinks=[
  {id:'skystats',name:'SkyStats',group:'stats',sub:'Receiver statistics',port:'5173',path:'/',icon:'chart',brand:'SK',logoDomain:'skystats.adsb.sixtopia.net',tone:'violet'},
  {id:'tar1090',name:'tar1090 map',group:'stats',sub:'Live aircraft map',port:'1099',path:'/map/',icon:'plane',brand:'1090',tone:'blue'},
  {id:'aerodrome',name:'Aerodrome',group:'stats',sub:'Aircraft history and live stats',port:'8000',path:'/',icon:'radar',brand:'AE',tone:'teal'},
+ {id:'aerodatabox',name:'AeroDataBox',group:'stats',sub:'Manage receivers and earned API credits',url:'https://aerodatabox.com/account/receivers',extraLabel:'How receiver credits work',extraUrl:'https://aerodatabox.com/feed',icon:'plane',brand:'ADB',logoDomain:'aerodatabox.com',tone:'blue'},
  {id:'dozzle',name:'Dozzle',group:'stats',sub:'Container logs',port:'1094',path:'/',icon:'terminal',brand:'DZ',logoDomain:'dozzle.dev',tone:'amber'},
  {id:'fr24',name:'Flightradar24',group:'feeders',sub:'Local feeder status',port:'8754',path:'/',icon:'radar',brand:'24',logoDomain:'flightradar24.com',tone:'gold'},
  {id:'airnav',name:'AirNav Radar',group:'feeders',sub:'EXTRPI737643',url:'https://www.airnavradar.com/stations/EXTRPI737643',icon:'radar',brand:'AN',logoDomain:'airnavradar.com',tone:'green'},
@@ -576,7 +577,7 @@ function renderWifiControl(target,control){
   return;
  }
  const last=control.last, busy=last?.state==='switching'&&Date.now()/1000-last.at<360;
- target.innerHTML='<div class="network-heading"><strong>Preferred Wi-Fi</strong><span>'+esc(control.preferred?control.preferred+' GHz':'Unknown')+'</span></div><div class="network-switch-buttons"><button type="button" class="btn small" data-band="2.4" '+(busy?'disabled':'')+'>Switch to 2.4 GHz</button><button type="button" class="btn small" data-band="5" '+(busy?'disabled':'')+'>Switch to 5 GHz</button></div><p class="muted tiny">Retries the preferred band every 30 minutes if visible and the fallback is working. Switching may briefly disconnect the receiver.</p><div class="tiny" role="status">'+esc(last?.message||'Ready to switch.')+'</div>';
+ target.innerHTML='<div class="network-heading"><strong>Preferred Wi-Fi</strong><span>'+esc(control.preferred?control.preferred+' GHz':'Unknown')+'</span></div><div class="network-switch-buttons"><button type="button" class="btn small" data-band="2.4" '+(busy?'disabled':'')+'>Switch to 2.4 GHz</button><button type="button" class="btn small" data-band="5" '+(busy?'disabled':'')+'>Switch to 5 GHz</button></div><p class="muted tiny">Retries the preferred band every 30 minutes if visible and the fallback is working. Switching may briefly disconnect the receiver.</p><div class="tiny" role="status">'+esc(wifiControlMessage(last))+'</div>';
  target.querySelectorAll('[data-band]').forEach(b=>b.onclick=async()=>{
   if(!confirm('Switch to '+b.dataset.band+' GHz? The site may temporarily disconnect. The helper will try to restore the previous profile if the switch fails.'))return;
   target.dataset.busy='1';target.querySelectorAll('button').forEach(x=>x.disabled=true);
@@ -588,6 +589,13 @@ function renderWifiControl(target,control){
   }catch(e){target.querySelector('[role=status]').textContent='Switch status: '+e.message+' — check again after reconnecting.'}
   finally{setTimeout(()=>{delete target.dataset.busy},4000)}
  });
+}
+function wifiControlMessage(last){
+ if(last?.state==='reverted')return 'Could not connect to that Wi-Fi network. The previous connection was restored.';
+ if(last?.state==='rollback_failed')return 'The Wi-Fi switch failed and the previous connection could not be verified. Check the server network locally.';
+ const message=String(last?.message||'');
+ if(/nmcli|journalctl/i.test(message))return 'The Wi-Fi switch did not complete. Check the server network and try again.';
+ return message||'Ready to switch.';
 }
 async function refreshNetworkStatus(target){
  if(!target?.isConnected)return;

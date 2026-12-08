@@ -79,3 +79,9 @@ class WifiSwitchTests(unittest.TestCase):
         self.assertNotIn('networkStatusMarkup()',home)
         self.assertIn("settingsTabPanel('network',networkStatusMarkup(),'server')",settings)
         self.assertIn("settingsTabsMarkup(serverStatusTabs,'server')",settings)
+
+    def test_network_ui_summarizes_wifi_switch_failure(self):
+        app = (Path(__file__).resolve().parents[1]/'frontend/app.js').read_text()
+        self.assertIn("if(last?.state==='reverted')return 'Could not connect to that Wi-Fi network. The previous connection was restored.'",app)
+        self.assertIn("if(/nmcli|journalctl/i.test(message))return 'The Wi-Fi switch did not complete. Check the server network and try again.'",app)
+        self.assertIn('esc(wifiControlMessage(last))',app)
