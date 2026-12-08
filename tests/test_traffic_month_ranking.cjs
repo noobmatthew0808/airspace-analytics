@@ -4,6 +4,17 @@ const fs=require('node:fs');
 const vm=require('node:vm');
 const source=fs.readFileSync('frontend/app.js','utf8');
 const css=fs.readFileSync('frontend/styles.css','utf8');
+const selectionStart=source.indexOf('function calendarSelection(){');
+const selectionEnd=source.indexOf('\nfunction scheduleActivityCalendarRefresh',selectionStart);
+assert.ok(selectionStart>0&&selectionEnd>selectionStart,'Calendar month selection helper must exist');
+function calendarSelection(state,today='2026-11-18'){
+ return JSON.parse(JSON.stringify(vm.runInNewContext(source.slice(selectionStart,selectionEnd)+'\n;calendarSelection();',
+  {state,ukToday:()=>today})));
+}
+assert.deepEqual(calendarSelection({heatScope:'month',period:'custom',start:'2026-11-01T00:00',heatYear:2026,heatMonth:11}),
+ {mode:'month',year:2026,month:11,from:'2026-11-01T00:00',to:'2026-12-01T00:00'});
+assert.deepEqual(calendarSelection({heatScope:'month',period:'custom',start:'2024-02-01T00:00',heatYear:2024,heatMonth:2}),
+ {mode:'month',year:2024,month:2,from:'2024-02-01T00:00',to:'2024-03-01T00:00'},'Leap-month date range stays correct');
 const start=source.indexOf('function isFullMonthChart(){');
 const stop=source.indexOf('function drawCurrentChart(){',start);
 assert.ok(start>0&&stop>start,'Month ranking helpers must stay near Traffic chart');
@@ -68,12 +79,16 @@ const month=sandbox.window.AirspaceCalendar.render(sample,{level:'month',year:20
 const year=sandbox.window.AirspaceCalendar.render(sample,{level:'year',year:2026,month:11,metric:'flights'});
 assert.match(month,/November 2026/);
 assert.match(month,/data-heat-back/);
-assert.match(month,/data-heat-graph[^>]*>Graph<\/button>/);
-assert.match(month,/id="calendarRankPanel" class="month-rank-panel" hidden/);
+assert.match(month,/data-heat-graph[^>]*>Table<\/button>/);
+assert.match(month,/data-calendar-view/);
+assert.match(month,/id="calendarRankPanel" class="month-rank-panel" data-calendar-rank-view hidden/);
 assert.doesNotMatch(year,/data-heat-graph/);
 assert.doesNotMatch(year,/id="calendarRankPanel"/);
-assert.match(source,/const graph=\$\('\[data-heat-graph\]'/);
-assert.match(source,/ranking\.innerHTML=renderMonthRanking\(response\.series,filters\.metric\)/);
-assert.match(source,/ranking\.hidden=!open/);
-assert.match(source,/graph\.setAttribute\('aria-expanded',String\(open\)\)/);
-console.log('PASS: Activity Calendar month header has Graph toggle, uses existing daily data, absent on year');
+assert.match(source,/const toggle=\$\('\[data-heat-graph\]'/);
+assert.match(source,/table\.innerHTML=renderMonthRanking\(series,filters\.metric\)/);
+assert.match(source,/calendar\.hidden=true;table\.hidden=false/);
+assert.match(source,/calendar\.hidden=false;table\.hidden=true/);
+assert.match(source,/toggle\.textContent='Calendar'/);
+assert.match(source,/toggle\.textContent='Table'/);
+console.log('PASS: Activity Calendar month switches between the full calendar and daily table; toggle absent on year');
+
