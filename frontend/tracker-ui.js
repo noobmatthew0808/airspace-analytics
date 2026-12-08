@@ -17,6 +17,19 @@ const val=(t,k)=>t.fields?.[k]?.value||'';
 const received=t=>Number.isFinite(t)&&t>0?time(t)+' UK':'';
 const status=t=>!t.active&& !['Arrived','Landed','Cancelled','Diverted'].includes(val(t,'status'))?'Paused':t.active&&t.live?.status==='Airborne'&&!['Arrived','Landed','Cancelled','Diverted'].includes(val(t,'status'))?'Airborne':val(t,'status')||'Awaiting flight data';
 const field=(t,k,label)=>`<div class="ft-fact"><span>${label}</span><strong>${esc(val(t,k)||'—')}</strong></div>`;
+function aerodataPositionMarkup(t){
+ const rawLat=val(t,'live_latitude'),rawLon=val(t,'live_longitude');
+ if(!rawLat||!rawLon)return '';
+ const lat=Number(rawLat),lon=Number(rawLon);
+ if(!Number.isFinite(lat)||!Number.isFinite(lon)||Math.abs(lat)>90||Math.abs(lon)>180)return '';
+ const details=[val(t,'live_altitude_ft')&&Number.isFinite(Number(val(t,'live_altitude_ft')))?Number(val(t,'live_altitude_ft')).toLocaleString('en-GB')+' ft':'',
+  val(t,'live_speed_kt')&&Number.isFinite(Number(val(t,'live_speed_kt')))?val(t,'live_speed_kt')+' kt':'',
+  val(t,'live_track_deg')&&Number.isFinite(Number(val(t,'live_track_deg')))?val(t,'live_track_deg')+'° track':'',
+  val(t,'live_vsi_fpm')&&Number.isFinite(Number(val(t,'live_vsi_fpm')))?val(t,'live_vsi_fpm')+' ft/min':''].filter(Boolean).join(' · ');
+ const raw=val(t,'live_reported_at'),observed=raw&&!Number.isNaN(Date.parse(raw))?new Date(raw).toLocaleString('en-GB',{timeZone:'Europe/London',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit'})+' UK':'Latest reported position';
+ const map='https://www.openstreetmap.org/?mlat='+lat.toFixed(5)+'&mlon='+lon.toFixed(5)+'#map=6/'+lat.toFixed(5)+'/'+lon.toFixed(5);
+ return `<div class="ft-live-position"><div><strong>Live position · AeroDataBox</strong><small>${esc([details,observed].filter(Boolean).join(' · '))}</small></div><a class="btn small" href="${esc(map)}" target="_blank" rel="noopener noreferrer">Open map ↗</a></div>`;
+}
 const airportBoards={LTN:{dep:'https://www.london-luton.co.uk/departures',arr:'https://www.london-luton.co.uk/arrivals'},LGW:{dep:'https://www.gatwickairport.com/flights?destination=D',arr:'https://www.gatwickairport.com/flights?destination=A'},TAT:{dep:'https://www.popradtatry.aero/?lang=en',arr:'https://www.popradtatry.aero/?lang=en'}};
 function boardLinks(t){
  const links=[['dep',t.origin],['arr',t.destination]].map(([dir,airport])=>{
@@ -66,7 +79,7 @@ function dataSourcesMarkup(t){
   info.detail=[info.detail,x.matched!=null?x.matched+' matches':'',x.retry_seconds>0?'Retry allowance in '+Math.ceil(x.retry_seconds/60)+' min':''].filter(Boolean).join(' · ');
   return providerRow(acarsNames[p]||p,info);
  });
- const fieldNames={...labels,dep_scheduled:'Scheduled departure',arr_scheduled:'Scheduled arrival',dep_runway_scheduled:'Scheduled take-off',arr_runway_scheduled:'Scheduled landing',dep_runway_est:'Estimated take-off',arr_runway_est:'Estimated landing',aircraft_type:'Aircraft type',aircraft_hex:'Aircraft ICAO',callsign:'Callsign',arrival_date:'Arrival date',dep_weather:'Departure weather',arr_weather:'Arrival weather'};
+ const fieldNames={...labels,dep_scheduled:'Scheduled departure',arr_scheduled:'Scheduled arrival',dep_runway_scheduled:'Scheduled take-off',arr_runway_scheduled:'Scheduled landing',dep_runway_est:'Estimated take-off',arr_runway_est:'Estimated landing',dep_data_quality:'Departure data quality',arr_data_quality:'Arrival data quality',dep_runway:'Departure runway',arr_runway:'Arrival runway',api_updated_at:'AeroDataBox record updated',aircraft_type:'Aircraft type',aircraft_hex:'Aircraft ICAO',callsign:'Callsign',arrival_date:'Arrival date',live_latitude:'Live latitude',live_longitude:'Live longitude',live_altitude_ft:'Live altitude',live_speed_kt:'Live speed',live_track_deg:'Live track',live_vsi_fpm:'Vertical speed',live_reported_at:'Position reported',dep_weather:'Departure weather',arr_weather:'Arrival weather'};
  const provenance=Object.entries(t.fields||{}).filter(([k,f])=>fieldNames[k]&&f?.source).map(([k,f])=>`<div class="ft-provenance-row"><b>${esc(fieldNames[k])}</b><small>${esc(name(f.source))}${received(f.at)?' · '+esc(received(f.at)):''}</small></div>`);
  if(t.live?.source)provenance.push(`<div class="ft-provenance-row"><b>Live aircraft status</b><small>${esc(name(t.live.source))}${received(t.live.last_observed_at)?' · '+esc(received(t.live.last_observed_at)):''}</small></div>`);
  const messageSources=(t.messages||[]).filter(m=>m.sources?.length).map(m=>`<div class="ft-provenance-row"><b>${esc(time(m.timestamp))} UK · ${esc(m.protocol||'ACARS')} · ${esc(m.flight||m.reg||'')}${m.label?' · '+esc(m.label):''}</b><small>${esc(m.sources.map(p=>acarsNames[p]||p).join(', '))}</small></div>`);
@@ -95,9 +108,9 @@ function tripMarkup(t){
  };
  return `<article class="ft-trip" data-trip="${esc(t.id)}"><header class="ft-trip-head"><div><span class="ft-eyebrow">${esc(dateLabel(t.date))}</span><h2>${esc(t.flight)}</h2></div><span class="ft-status">${esc(status(t))}</span></header>
  <div class="ft-route">${timing('dep',t.origin)}<div class="ft-route-line"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 16l9-3V5l2-2 2 2v8l7 3v2l-7-1v4l-2 1-2-1v-4l-9 1z"/></svg></div>${timing('arr',t.destination)}</div>
- <div class="ft-facts">${field(t,'dep_terminal','Terminal')}${field(t,'dep_gate','Departure gate')}${field(t,'belt','Baggage belt')}${field(t,'arr_terminal','Arrival terminal')}${field(t,'arr_gate','Arrival gate')}${field(t,'checkin','Check-in')}</div>
+ <div class="ft-facts">${field(t,'dep_terminal','Terminal')}${field(t,'dep_gate','Departure gate')}${field(t,'belt','Baggage belt')}${field(t,'arr_terminal','Arrival terminal')}${field(t,'arr_gate','Arrival gate')}${field(t,'checkin','Check-in')}${v('dep_runway')?field(t,'dep_runway','Departure runway'):''}${v('arr_runway')?field(t,'arr_runway','Arrival runway'):''}</div>
  <div class="ft-airframe"><div><span class="ft-eyebrow">ASSIGNED AIRCRAFT</span><strong>${esc(v('registration')||'Not assigned')}</strong><small>${esc([v('aircraft_type'),t.live?.callsign||v('callsign')].filter(Boolean).join(' · '))}</small></div>${v('registration')&&/^[A-Z0-9-]{2,16}$/.test(v('registration'))?`<a class="btn small" href="https://www.flightradar24.com/data/aircraft/${encodeURIComponent(v('registration').toLowerCase())}" target="_blank" rel="noopener noreferrer">Aircraft history ↗</a>`:''}</div>
- ${boardLinks(t)}
+ ${aerodataPositionMarkup(t)}${boardLinks(t)}
 
  <details class="ft-detail" data-section="weather"><summary>Airport weather</summary><div class="ft-weather">${['dep','arr'].map((k,i)=>`<div><b>${esc(i?t.destination:t.origin)}</b><p>${esc(v(k+'_weather')||'No METAR available yet')}</p></div>`).join('')}</div></details>
  <details class="ft-detail" data-section="acars"><summary>Live ACARS <span>${(t.messages||[]).length}</span></summary>${acarsMarkup(t)}</details>

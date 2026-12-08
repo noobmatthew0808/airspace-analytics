@@ -72,6 +72,7 @@ class SettingsNavigationTests(unittest.TestCase):
         css = (ROOT / 'frontend/styles.css').read_text(encoding='utf-8')
         self.assertIn('.api-settings-stack .foldout{margin:0}', css)
         self.assertIn('.app-store-entry>.settings-monitor-content{padding-top:8px}', css)
+        self.assertIn('margin-bottom:14px', css)
 
 
 if __name__ == '__main__':

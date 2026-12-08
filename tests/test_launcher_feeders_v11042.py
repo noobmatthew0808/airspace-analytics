@@ -26,7 +26,8 @@ class LauncherFeedersV11042Tests(unittest.TestCase):
                 {'id':'old-tat','name':'The Air Traffic','group':'stats','url':'https://theairtraffic.com/'},
                 {'id':'fr24','name':'Flightradar24','group':'feeders','port':'8754'},
             ],'revision':7,'migrated':['existing-browser'],'dates_initialized':True,'removed_links':['id:old-custom'],
-            'feeder_links_v11033':True,'dataero_links_v11041':True,'tat_three_v11043':True}
+            'feeder_links_v11033':True,'dataero_links_v11041':True,'tat_three_v11043':True,
+            'aerodatabox_receivers_v11082':True}
             conn.execute('INSERT INTO config VALUES(?,?)',(settings.KEY,json.dumps(original)))
             new = settings._load(conn)
             self.assertEqual(new['revision'],8)
@@ -65,11 +66,12 @@ class LauncherFeedersV11042Tests(unittest.TestCase):
             ],'revision':7,'migrated':['browser-one'],'dates_initialized':True,'tat_three_v11043':True}
             conn.execute('INSERT INTO config VALUES(?,?)',(settings.KEY,json.dumps(original)))
             upgraded = settings._load(conn)
-            self.assertEqual(upgraded['revision'],10)
+            self.assertEqual(upgraded['revision'],11)
             self.assertEqual(upgraded['links'][0]['url'],settings.FEEDER_LINK_FIXES['adsbiq'])
             self.assertEqual(upgraded['links'][1],original['links'][1])
             self.assertEqual(upgraded['links'][2],dict(original['links'][2],**settings.DATAERO_LINKS,group='feeders'))
-            self.assertEqual(upgraded['links'][3:],settings.LAUNCHER_FEEDER_LINKS_V11042)
+            self.assertEqual(upgraded['links'][3:3+len(settings.LAUNCHER_FEEDER_LINKS_V11042)],settings.LAUNCHER_FEEDER_LINKS_V11042)
+            self.assertEqual(upgraded['links'][-1]['url'],'https://aerodatabox.com/account/receivers')
             self.assertEqual(upgraded['excluded_days'],original['excluded_days'])
             self.assertTrue(all(upgraded[k] for k in ('feeder_links_v11033','dataero_links_v11041','launcher_feeders_v11042')))
             self.assertEqual(settings._load(conn),upgraded)

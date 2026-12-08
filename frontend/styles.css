@@ -428,7 +428,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
 .settings-tabs{display:grid;align-items:stretch;gap:5px;min-width:0;padding:4px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:visible}
 .settings-category-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
 .settings-subtabs{grid-template-columns:repeat(4,minmax(0,1fr))}
-.settings-api-tabs{grid-template-columns:repeat(5,minmax(0,1fr))}
+.settings-api-tabs{grid-template-columns:repeat(5,minmax(0,1fr));margin-bottom:14px}
 .settings-tab{width:100%;min-width:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted);padding:8px 6px;font-size:11px;font-weight:700;white-space:nowrap;text-align:center;text-overflow:ellipsis;overflow:hidden;cursor:pointer}
 .settings-tab:hover{color:var(--text);border-color:var(--line2)}
 .settings-tab[aria-selected=true]{background:var(--panel3);border-color:var(--line2);color:var(--aqua)}
@@ -469,6 +469,7 @@ body.launcher-mode .launcher-header{margin-bottom:24px;padding-bottom:16px}
  .settings-tabs{gap:3px;padding:4px}
  .settings-tab{padding:8px 4px;font-size:10px}
  .settings-subtabs{margin-top:11px}
+ .settings-api-tabs{margin-bottom:12px}
  .settings-monitor-content{padding:0 8px 8px}
  .app-store-entry>.settings-monitor-content{padding-top:8px}
  .app-store-add-form{grid-template-columns:minmax(0,1fr) auto;gap:6px;padding:9px}

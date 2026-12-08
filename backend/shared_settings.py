@@ -251,6 +251,35 @@ def _merge_tat_links(items):
             changed=True
     return changed
 
+AERODATABOX_RECEIVERS_LINK_V11082={
+    'id':'aerodatabox','name':'AeroDataBox','group':'stats',
+    'sub':'Manage receivers and earned API credits',
+    'url':'https://aerodatabox.com/account/receivers',
+    'extraLabel':'How receiver credits work','extraUrl':'https://aerodatabox.com/feed',
+    'icon':'plane','brand':'ADB','logoDomain':'aerodatabox.com','tone':'blue'
+}
+
+def _migrate_aerodatabox_receivers(items):
+    if items is None:return False
+    def is_aerodatabox(row):
+        return _link_identity(row.get('id'))=='aerodatabox' or _link_identity(row.get('name'))=='aerodatabox'
+    existing=next((row for row in items if is_aerodatabox(row)),None)
+    shortcut=dict(AERODATABOX_RECEIVERS_LINK_V11082)
+    if existing:
+        target=AERODATABOX_RECEIVERS_LINK_V11082['url']
+        if target in (existing.get('url'),existing.get('extraUrl'),existing.get('thirdUrl')):return False
+        for slot in ('extra','third'):
+            if not existing.get(slot+'Url'):
+                existing[slot+'Label']='Receiver credits'
+                existing[slot+'Url']=target
+                return True
+        shortcut.update(id='aerodatabox-credits',name='AeroDataBox receiver credits',
+                        sub='Manage earned API credits',extraLabel='How receiver credits work',
+                        extraUrl='https://aerodatabox.com/feed')
+    if len(items)>=100:return False
+    items.append(shortcut)
+    return True
+
 def _load(c):
     row=c.execute('SELECT value FROM config WHERE key=?',(KEY,)).fetchone()
     if row:
@@ -270,6 +299,11 @@ def _load(c):
         if not state.get('tat_three_v11043') and state['links'] is not None:
             if _merge_tat_links(state['links']):state['revision']+=1
             state['tat_three_v11043']=True
+            c.execute('INSERT OR REPLACE INTO config(key,value) VALUES(?,?)',(KEY,json.dumps(state,separators=(',',':'))))
+        if not state.get('aerodatabox_receivers_v11082') and state['links'] is not None:
+            removed=set(state.get('removed_links',[]))
+            if not ({'id:aerodatabox','name:aerodatabox','id:aerodatabox-credits','name:aerodatabox receiver credits'}&removed) and _migrate_aerodatabox_receivers(state['links']):state['revision']+=1
+            state['aerodatabox_receivers_v11082']=True
             c.execute('INSERT OR REPLACE INTO config(key,value) VALUES(?,?)',(KEY,json.dumps(state,separators=(',',':'))))
         return state
     return {'excluded_days':[DEFAULT_DATE],'links':None,'revision':0,'migrated':[],'dates_initialized':False,'launcher_feeders_v11042':True,'tat_three_v11043':True}
@@ -302,7 +336,12 @@ def update(payload):
             _fix_dataero_links(incoming_links)
             for row in incoming_links:
                 if _link_identity(row.get('id')) in ('dataero','dataaero') or _link_identity(row.get('name')) in ('dataero','dataaero'):row['group']='feeders'
-            if state['links'] is None:state['links']=incoming_links
+            if state['links'] is None:
+                removed=set(state.get('removed_links',[]))
+                if not ({'id:aerodatabox','name:aerodatabox','id:aerodatabox-credits','name:aerodatabox receiver credits'}&removed):
+                    _migrate_aerodatabox_receivers(incoming_links)
+                state['aerodatabox_receivers_v11082']=True
+                state['links']=incoming_links
             elif payload.get('has_legacy_links',True):
                 existing=state['links']
                 ids={r.get('id') for r in existing if r.get('id')}

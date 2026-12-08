@@ -87,7 +87,7 @@ class TatThreeLinksTests(unittest.TestCase):
         with sqlite3.connect(':memory:') as conn:
             conn.row_factory=sqlite3.Row
             conn.execute('CREATE TABLE config(key TEXT PRIMARY KEY,value TEXT)')
-            state={'excluded_days':['2026-11-09'],'links':rows,'revision':4,'migrated':[],'dates_initialized':True,'feeder_links_v11033':True,'dataero_links_v11041':True,'launcher_feeders_v11042':True}
+            state={'excluded_days':['2026-11-09'],'links':rows,'revision':4,'migrated':[],'dates_initialized':True,'feeder_links_v11033':True,'dataero_links_v11041':True,'launcher_feeders_v11042':True,'aerodatabox_receivers_v11082':True}
             conn.execute('INSERT INTO config VALUES(?,?)',(settings.KEY,json.dumps(state)))
             result=settings._load(conn)
             self.assertEqual(len(result['links']),2)
