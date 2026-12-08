@@ -14,7 +14,8 @@ class TestHeatmapSelectors(unittest.TestCase):
   # A page reload clears a previous calendar view; a deliberate Back to year
   # action still selects year while the page is open.
   self.assertIn('delete state.heatYear;delete state.heatMonth;delete state.heatScope;',js)
-  self.assertIn(":ukToday().slice(0,7);",js)
+  self.assertIn("const tail=ukToday().slice(0,7);",js)
+  self.assertIn(":tail;",js)
   self.assertIn("const mode=state.heatScope==='year'?'year':'month';",js)
   self.assertIn("if(!['year','month'].includes(state.heatScope))state.heatScope='month';",js)
   self.assertIn("state.heatScope='year';persist();",js)
