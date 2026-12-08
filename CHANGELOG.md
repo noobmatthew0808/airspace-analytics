@@ -1,3 +1,8 @@
+# v1.10.83 — Correct AeroDataBox flight status URL
+
+- Place the local flight date in the required single-day status path and keep departure role and live location as query options.
+- Add the official path shape to the request contract test.
+
 # v1.10.82 — Expand AeroDataBox flight detail and tidy network/API panels
 
 - Use AeroDataBox's current single-day flight-number endpoint and request available live aircraft position, without requesting billable flight-plan detail.

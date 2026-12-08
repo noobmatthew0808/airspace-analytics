@@ -6,7 +6,7 @@ from contextlib import contextmanager, closing
 import json, math, os, re, sqlite3, threading, time, uuid
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from . import alerts, flights_log, flights_cache, acars, new_networks, live_details, tracker_ai
 
 PATH=Path(__file__).resolve().parents[1]/'.airspace-state'/'tracker.sqlite3'
@@ -372,8 +372,9 @@ def _request(p,s,key,fields):
     if p=='airlabs':
         return parse_airlabs(_json('https://airlabs.co/api/v9/schedules?'+urlencode({'api_key':key,'flight_iata':flight,'dep_iata':s['origin'],'arr_iata':s['destination']})),s)
     if p=='aerodatabox':
-        query=urlencode({'dateLocal':day,'dateLocalRole':'Departure','withLocation':'true'})
-        return parse_aerodatabox(_json('https://api.aerodatabox.com/flights/number/'+flight+'?'+query,key),s)
+        query=urlencode({'dateLocalRole':'Departure','withLocation':'true'})
+        url='https://api.aerodatabox.com/flights/number/'+quote(flight,safe='')+'/'+quote(day,safe='')+'?'+query
+        return parse_aerodatabox(_json(url,key),s)
     if p=='weather':
         out={}
         airports=live_details._airports()

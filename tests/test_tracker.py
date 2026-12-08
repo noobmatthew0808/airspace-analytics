@@ -133,9 +133,9 @@ class TrackerTests(unittest.TestCase):
         with patch.object(t,'_json',return_value=[]) as get:
             t._request('aerodatabox',self.s,'test_api_key',{})
         url=get.call_args.args[0]
-        self.assertEqual(urlsplit(url).path,'/flights/number/BA123')
+        self.assertEqual(urlsplit(url).path,'/flights/number/BA123/'+self.day)
         query=parse_qs(urlsplit(url).query)
-        self.assertEqual(query,{'dateLocal':[self.day],'dateLocalRole':['Departure'],'withLocation':['true']})
+        self.assertEqual(query,{'dateLocalRole':['Departure'],'withLocation':['true']})
         self.assertNotIn('withFlightPlan',query)
     def test_board_requires_current_feed_for_gate(self):
         stamp=datetime.fromisoformat(self.day+'T12:00:00+00:00').timestamp()
