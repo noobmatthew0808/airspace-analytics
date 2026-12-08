@@ -1,3 +1,7 @@
+# v1.10.80 — Fit paired launcher links on phones
+
+- Keep pairs of short homepage shortcuts side by side on narrow phones, with tighter spacing for the smallest screens and wrapping for longer labels.
+
 # v1.10.79 — Refine Settings tabs and launcher links
 
 - Give each API family its own compact tab, reduce ADS-B provider spacing, and separate App Store detail cards from their clickable titles.
