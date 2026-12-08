@@ -534,7 +534,7 @@ function title(eyebrow,heading,subtitle='',accessory=''){return `<div class="pag
 function stat(label,value,meta,ic='chart'){return `<article class="stat-card"><div class="stat-label"><span>${esc(label)}</span><span class="stat-icon">${icon(ic)}</span></div><div class="stat-value">${value}</div><div class="stat-meta">${meta}</div></article>`}
 function section(h,sub='',right=''){return `<div class="section-heading"><div><h2>${h}</h2>${sub?`<p>${sub}</p>`:''}</div>${right}</div>`}
 const primaryAnalytics={name:'Airspace Analytics',id:'analytics',sub:'Explore your aircraft history',group:'stats',icon:'chart',brand:'AA',logoSrc:'/favicon.svg',tone:'aqua'};
-const launcherLogoDomains={planespottersnet:'planespotters.net',hpradar:'hpradar.com',adsbwin:'adsb.win',flyoverhead:'flyoverhead.com',avdelphi:'avdelphi.com'};
+const launcherLogoDomains={planespotters:'planespotters.net',hpradar:'hpradar.com',adsbwin:'adsb.win',flyoverhead:'flyoverhead.com',avdelphi:'avdelphi.com'};
 function branding(it){
  const initials=String(it.brand||it.name?.replace(/[^a-zA-Z0-9]/g,'').slice(0,2)||'↗').slice(0,4).toUpperCase();
  const nameKey=String(it.name||'').toLowerCase().replace(/[^a-z0-9]/g,'');
@@ -946,6 +946,97 @@ function renderMonthRanking(series,metric){
   }).join('')+'</ol>'+
   '<div class="muted tiny">— means no recorded observations; the receiver may have been offline.</div>';
 }
+
+function calendarSelection(){
+ const tail=ukToday().slice(0,7);
+ const selected=state.heatScope?(state.period==='custom'&&state.start?state.start.slice(0,7):tail):tail;
+ const year=Number(state.heatYear||selected.slice(0,4));
+ const month=Number(state.heatMonth||selected.slice(5,7));
+ const mode=state.heatScope==='year'?'year':'month';
+ const pad=n=>String(n).padStart(2,'0');
+ const from=mode==='year'?`${year}-01-01T00:00`:`${year}-${pad(month)}-01T00:00`;
+ const to=mode==='year'?`${year+1}-01-01T00:00`:(month===12?`${year+1}-01-01T00:00`:`${year}-${pad(month+1)}-01T00:00`);
+ return {mode,year,month,from,to};
+}
+function scheduleActivityCalendarRefresh(rid,filters,delay=calendarRefreshInterval){
+ if(activityCalendarRefreshTimer)clearTimeout(activityCalendarRefreshTimer);
+ activityCalendarRefreshTimer=setTimeout(()=>{
+  activityCalendarRefreshTimer=0;
+  if(rid!==renderId||currentPage!=='explore')return;
+  loadActivityCalendar(rid,filters).catch(()=>{});
+ },delay);
+}
+function renderActivityCalendar(series,selection,filters,freshness){
+ const target=$('#heatmap');if(!target)return;
+ target.innerHTML=window.AirspaceCalendar.render(series,{level:selection.mode,year:selection.year,month:selection.month,metric:filters.metric});
+ const range=$('#heatmapRange');if(range)range.textContent=freshness||'';
+ $$('[data-heat-month]',$('#heatmap')).forEach(button=>button.onclick=()=>{
+  const [year,month]=button.dataset.heatMonth.split('-').map(Number);
+  state.heatYear=year;state.heatMonth=month;state.heatScope='month';persist();activityCalendarMode='calendar';
+  $('#heatmap').innerHTML=loading('Loading this month�');
+  loadActivityCalendar(renderId,filters).catch(()=>{});
+ });
+ const back=$('[data-heat-back]',$('#heatmap'));
+ if(back)back.onclick=()=>{
+  delete state.heatMonth;state.heatScope='year';persist();activityCalendarMode='calendar';
+  $('#heatmap').innerHTML=loading('Loading this year�');
+  loadActivityCalendar(renderId,filters).catch(()=>{});
+ };
+ const toggle=$('[data-heat-graph]',$('#heatmap'));
+ if(toggle){
+  const calendar=$('[data-calendar-view]',$('#heatmap'));
+  const table=$('[data-calendar-rank-view]',$('#heatmap'));
+  const showTable=()=>{
+   if(!calendar||!table)return;
+   table.innerHTML=renderMonthRanking(series,filters.metric);calendar.hidden=true;table.hidden=false;
+   activityCalendarMode='table';toggle.textContent='Calendar';toggle.setAttribute('aria-expanded','true');
+  };
+  const showCalendar=()=>{
+   if(!calendar||!table)return;
+   calendar.hidden=false;table.hidden=true;activityCalendarMode='calendar';
+   toggle.textContent='Table';toggle.setAttribute('aria-expanded','false');
+  };
+  toggle.onclick=()=>activityCalendarMode==='table'?showCalendar():showTable();
+  activityCalendarMode==='table'?showTable():showCalendar();
+ }
+}
+async function loadActivityCalendar(rid,filters){
+ if(activityCalendarRefreshTimer){clearTimeout(activityCalendarRefreshTimer);activityCalendarRefreshTimer=0}
+ const request=++activityCalendarRequestId,selection=calendarSelection(),cacheKey=calendarSnapshotKey(selection,filters);
+ const saved=readCalendarSnapshot(cacheKey);
+ if(saved)renderActivityCalendar(saved.series,selection,filters,'� cached � updating');
+ else{const range=$('#heatmapRange');if(range)range.textContent='Loading activity calendar�';}
+ const nowUK=new Date().toLocaleString('sv-SE',{timeZone:'Europe/London'}).replace(' ','T');
+ let response={series:[]};
+ try{
+  if(selection.from<nowUK){
+   let attempt=0;
+   while(true){
+    try{response=await api('/api/analytics',{...filters,period:'custom',start:selection.from,end:selection.to,bucket:'day'});break;}
+    catch(e){
+     const message=String(e.message||e);
+     if(message.includes('Start must be before end'))break;
+     if(!/database is busy|analysis is already running/i.test(message)||attempt>=3)throw e;
+     await new Promise(resolve=>setTimeout(resolve,1000*(2**attempt++)));
+     if(rid!==renderId||request!==activityCalendarRequestId)return;
+    }
+   }
+  }
+  if(rid!==renderId||request!==activityCalendarRequestId)return;
+  const fresh={series:Array.isArray(response.series)?response.series:[]};
+  try{localStorage.setItem(cacheKey,JSON.stringify({...fresh,savedAt:Date.now()}))}catch{}
+  renderActivityCalendar(fresh.series,selection,filters,'� live');
+  scheduleActivityCalendarRefresh(rid,filters);
+  return response;
+ }catch(error){
+  if(rid===renderId&&request===activityCalendarRequestId&&currentPage==='explore'){
+   if(saved){const range=$('#heatmapRange');if(range)range.textContent='� cached � retrying';}
+   else{$('#heatmap').innerHTML=safeError(error);const range=$('#heatmapRange');if(range)range.textContent='';}
+   scheduleActivityCalendarRefresh(rid,filters,30000);
+  }
+  throw error;
+ }
+}
 function drawCurrentChart(){
  if(!currentAnalytics)return;
  const visibleSeries=todayChartSeries(currentAnalytics);
@@ -977,6 +1068,12 @@ let patternsRequestId=0,patternRefreshTimer=0;
 function patternFilters(){return {metric:state.metric,category:state.filtersEnabled?state.category:'all',type:state.filtersEnabled?state.type:'all',airline:state.filtersEnabled?state.airline:'all',icao:state.filtersEnabled?state.icao:'all'}}
 function patternSnapshotKey(filters,excluded){return patternSnapshotPrefix+encodeURIComponent(JSON.stringify({filters,excluded}))}
 function readPatternSnapshot(key){try{const value=JSON.parse(localStorage.getItem(key));return value&&Array.isArray(value.weekday)&&Array.isArray(value.hourly)?value:null}catch{return null}}
+
+const calendarSnapshotPrefix='airspace-analytics-calendar-cache-v1:';
+const calendarRefreshInterval=300000;
+let activityCalendarRequestId=0,activityCalendarRefreshTimer=0,activityCalendarMode='calendar';
+function calendarSnapshotKey(selection,filters){return calendarSnapshotPrefix+encodeURIComponent(JSON.stringify({from:selection.from,to:selection.to,mode:selection.mode,filters}))}
+function readCalendarSnapshot(key){try{const value=JSON.parse(localStorage.getItem(key));return value&&Array.isArray(value.series)?value:null}catch{return null}}
 function renderPatternStats(all){
  $('#weekdayPattern').innerHTML=renderWeekBars(all.weekday,true);
  $('#hourPattern').innerHTML=renderChart(all.hourly,'bar',{height:230,everyHour:true,axisGroup:'hour_of_day'});
@@ -987,7 +1084,8 @@ function restorePatternSnapshot(filters){
  if(saved){renderPatternStats(saved);const status=$('#patternFreshness');if(status)status.textContent='· cached · updating'}
  return saved;
 }
-async function fillPatterns(rid,a){
+
+async function fillPatterns(rid,a,calendarPromise){
  const run=++patternsRequestId;
  const filters=patternFilters(),excluded=excludedAverageDays(),cacheKey=patternSnapshotKey(filters,excluded);
  const renderStats=async()=>{
@@ -999,74 +1097,21 @@ async function fillPatterns(rid,a){
     if(rid!==renderId||run!==patternsRequestId)return;
     if(all._cache_stale===true){
      if(!hasData){renderPatternStats(all);hasData=true}
-     const status=$('#patternFreshness');if(status)status.textContent='· cached · updating';
+     const status=$('#patternFreshness');if(status)status.textContent='� cached � updating';
      schedule(30000);return;
     }
     renderPatternStats(all);hasData=true;
     try{localStorage.setItem(cacheKey,JSON.stringify({savedAt:Date.now(),weekday:all.weekday,hourly:all.hourly}))}catch{}
-    const status=$('#patternFreshness');if(status)status.textContent='· all time';
+    const status=$('#patternFreshness');if(status)status.textContent='� all time';
     schedule(patternRefreshInterval);
    }catch(error){
     if(rid!==renderId||run!==patternsRequestId)return;
-    if(hasData){const status=$('#patternFreshness');if(status)status.textContent='· cached · retrying'}
+    if(hasData){const status=$('#patternFreshness');if(status)status.textContent='� cached � retrying'}
     schedule(30000);
     if(!hasData)throw error;
    }
  };
- const renderCalendar=async()=>{
-   // When the timeline is zoomed to a calendar year/month, follow that selection.
-   // Otherwise default to the current UK month; keep manual month/year navigation.
-   const tail=new Date((Math.max(a.start,a.end-1))*1000).toLocaleDateString('sv-SE',{timeZone:'Europe/London'});
-   const selected=state.heatScope?(state.period==='custom'&&state.start?state.start.slice(0,7):tail.slice(0,7)):ukToday().slice(0,7);
-   const year=state.heatYear||Number(selected.slice(0,4));
-   const month=state.heatMonth||Number(selected.slice(5,7));
-   const mode=state.heatScope==='year'?'year':'month';
-   const pad=n=>String(n).padStart(2,'0');
-   const from=mode==='year'?`${year}-01-01T00:00`:`${year}-${pad(month)}-01T00:00`;
-   const to=mode==='year'?`${year+1}-01-01T00:00`:(month===12?`${year+1}-01-01T00:00`:`${year}-${pad(month+1)}-01T00:00`);
-   // Future months have no observations. The API caps future end dates;
-   // avoid requesting a window whose start is already beyond that cap.
-   const nowUK=new Date().toLocaleString('sv-SE',{timeZone:'Europe/London'}).replace(' ','T');
-   let response={series:[]};
-   if(from<nowUK){
-    let attempt=0;
-    while(true){
-     try{response=await api('/api/analytics',{...filters,period:'custom',start:from,end:to,bucket:'day'});break;}
-     catch(e){
-      const message=String(e.message||e);
-      if(message.includes('Start must be before end'))break;
-      if(!/database is busy|analysis is already running/i.test(message)||attempt>=3)throw e;
-      await new Promise(resolve=>setTimeout(resolve,1000*(2**attempt++)));
-      if(rid!==renderId||run!==patternsRequestId)return;
-     }
-    }
-   }
-   if(rid!==renderId||run!==patternsRequestId)return;
-   $('#heatmap').innerHTML=window.AirspaceCalendar.render(response.series,{level:mode,year,month,metric:filters.metric});
-   $('#heatmapRange').textContent='';
-   $$('[data-heat-month]',$('#heatmap')).forEach(button=>button.onclick=()=>{
-     const [y,m]=button.dataset.heatMonth.split('-').map(Number);
-     state.heatYear=y;state.heatMonth=m;state.heatScope='month';persist();
-     $('#heatmap').innerHTML=loading();
-     renderCalendar().catch(e=>$('#heatmap').innerHTML=safeError(e));
-   });
-   const back=$('[data-heat-back]',$('#heatmap'));
-   if(back)back.onclick=()=>{
-     delete state.heatMonth;state.heatScope='year';persist();
-     $('#heatmap').innerHTML=loading();
-     renderCalendar().catch(e=>$('#heatmap').innerHTML=safeError(e));
-   };
-   // Reuse this calendar's daily API series. No additional request.
-   const graph=$('[data-heat-graph]',$('#heatmap'));
-   if(graph)graph.onclick=()=>{
-     const ranking=$('#calendarRankPanel');
-     if(!ranking)return;
-     const open=ranking.hidden;
-     if(open)ranking.innerHTML=renderMonthRanking(response.series,filters.metric);
-     ranking.hidden=!open;
-     graph.setAttribute('aria-expanded',String(open));
-   };
- };
+ const renderCalendar=()=>calendarPromise;
  if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
  const results=await Promise.allSettled([renderStats(),renderCalendar()]);
  if(rid!==renderId||run!==patternsRequestId)return;
@@ -1077,8 +1122,7 @@ async function fillPatterns(rid,a){
   const el=$('#heatmap');if(el)el.innerHTML=safeError(results[1].reason);
  }
 }
-
-async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyFilterState();
+async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyFilterState();activityCalendarMode='calendar';if(activityCalendarRefreshTimer){clearTimeout(activityCalendarRefreshTimer);activityCalendarRefreshTimer=0}
  $('#page').innerHTML=`<div class="traffic-page-title">${title('','Traffic')}${metrics()}</div>`+`
  <details class="foldout traffic-filter-panel" id="trafficFilterPanel"><summary><span>${icon('layers',17)} Traffic filters <small id="filterModeLabel">${state.filtersEnabled?'On':'Off'}</small></span>${icon('chevron',17)}</summary>
   <div class="traffic-filter-actions"><button class="btn small ${state.filtersEnabled?'primary':''}" id="filtersToggle" type="button">Filters ${state.filtersEnabled?'on':'off'}</button><button class="btn small" id="filtersReset" type="button">Reset</button></div>
@@ -1097,6 +1141,7 @@ async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyF
  if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
  restorePatternSnapshot(patternFilters());
  initControls(()=>{if(state.filtersEnabled){followingToday=false;zoomHistory.length=0;renderExplore()}},false);populateFilters();
+ const calendarPromise=loadActivityCalendar(rid,patternFilters());calendarPromise.catch(()=>{});
  $$('[data-metric]').forEach(b=>b.onclick=()=>{state.metric=b.dataset.metric;persist();renderExplore()});
  $('#filtersToggle').onclick=()=>{followingToday=false;state.filtersEnabled=!state.filtersEnabled;if(!state.filtersEnabled)resetTimeline();persist();renderExplore();};
  $('#filtersReset').onclick=()=>{state.filtersEnabled=false;resetTimeline();renderExplore()};
@@ -1139,7 +1184,7 @@ async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyF
   }
   $('#breakdownVizSwitch').onclick=()=>{state.typeViz=state.typeViz==='pie'?'bars':'pie';persist();showBreakdowns()};
   $('#operatorScope').onchange=()=>{state.operatorScope=$('#operatorScope').value;persist();showBreakdowns()};showBreakdowns();
-  fillPatterns(rid,a);
+  fillPatterns(rid,a,calendarPromise);
  }catch(e){if(rid!==renderId)return;$('#exploreStats').innerHTML='';$('#exploreChart').innerHTML=safeError(e);}
 }
 function renderWeekBars(series,shortLabels=false){if(!series?.length)return '<div class="empty">No data available.</div>';
