@@ -379,11 +379,28 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         args={'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'}
         filters=data.validate_filters({})
         first=data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filters)
-        shifted={**args,'start':'','end':''}
+        shifted={**args,'start':'2026-12-01T00:00','end':'2026-12-08T00:00'}
         second=data._traffic_snapshot_key('analytics',shifted,'rolling','flights','day',filters)
         self.assertEqual(first,second)
         filtered={**filters,'category':'military'}
         self.assertIsNone(data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filtered))
+
+    def test_all_time_pattern_snapshot_survives_memory_cache_reset(self):
+        args={'period':'all','metric':'flights'}
+        filters=data.validate_filters(args)
+        excluded=data.excluded_dates_from_args('')
+        key=data._traffic_snapshot_key('patterns',args,'all','flights',None,filters,excluded)
+        payload={'weekday':[{'key':'0','value':2.5}],'hourly':[],'heatmap':[]}
+        data._CACHE.clear()
+        with patch.object(data,'resolve_period',return_value=(100,200,'all')), \
+             patch.object(data,'_patterns_uncached',return_value=payload) as calculate:
+            first=data.patterns(args)
+            self.assertEqual(first,payload)
+            data._CACHE.clear()
+            second=data.patterns(args)
+        self.assertEqual(second,payload)
+        self.assertEqual(calculate.call_count,1)
+        self.assertEqual(data._read_traffic_snapshot(key)[1],payload)
 
     def test_stale_traffic_snapshot_is_served_and_refresh_is_scheduled(self):
         args={'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'}
