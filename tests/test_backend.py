@@ -386,10 +386,10 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         self.assertIsNone(data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filtered))
 
     def test_all_time_pattern_snapshot_survives_memory_cache_reset(self):
-        args={'period':'all','metric':'flights'}
+        args={'period':'all','metric':'aircraft'}
         filters=data.validate_filters(args)
         excluded=data.excluded_dates_from_args('')
-        key=data._traffic_snapshot_key('patterns',args,'all','flights',None,filters,excluded)
+        key=data._traffic_snapshot_key('patterns',args,'all','aircraft',None,filters,excluded)
         payload={'weekday':[{'key':'0','value':2.5}],'hourly':[],'heatmap':[]}
         data._CACHE.clear()
         with patch.object(data,'resolve_period',return_value=(100,200,'all')), \
