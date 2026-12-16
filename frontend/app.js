@@ -1185,13 +1185,84 @@ function restoreTrafficAnalyticsSnapshot(args){
 async function loadTrafficAnalytics(rid,saved){
  const run=++analyticsRequestId;
  if(analyticsRefreshTimer){clearTimeout(analyticsRefreshTimer);analyticsRefreshTimer=0}
+ try{
+  const a=await api('/api/analytics',queryArgs());
+  if(rid!==renderId||run!==analyticsRequestId)return;
+  const serverSavedAt=Number(a._cache_saved_at||0)*1000;
+  if(a._cache_stale===true&&saved&&saved.savedAt>serverSavedAt){
+   scheduleAnalyticsRefresh(rid,30000);
+   return;
+  }
+  renderTrafficAnalytics(a);
+  if(!state.filtersEnabled){
+   const key=trafficSnapshotKey(queryArgs());
+   if(a._cache_stale!==true)saveTrafficSnapshot(key,a);
+   else if(!saved)saveTrafficSnapshot(key,a,serverSavedAt||Date.now());
+  }
+  scheduleAnalyticsRefresh(rid,a._cache_stale===true?30000:analyticsRefreshInterval);
+ }catch(error){
+  if(rid!==renderId||run!==analyticsRequestId)return;
+  if(!currentAnalytics){
+   $('#exploreStats').innerHTML='';
+   $('#exploreChart').innerHTML=safeError(error);
+  }else{
+   const meta=$('#chartMeta');
+   if(meta&&!meta.textContent.includes('cached'))meta.textContent+=' · cached · retrying';
+  }
+  scheduleAnalyticsRefresh(rid,30000);
+ }
+}
+async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyFilterState();activityCalendarMode='calendar';if(analyticsRefreshTimer){clearTimeout(analyticsRefreshTimer);analyticsRefreshTimer=0}if(activityCalendarRefreshTimer){clearTimeout(activityCalendarRefreshTimer);activityCalendarRefreshTimer=0}
+ $('#page').innerHTML=`<div class="traffic-page-title">${title('','Traffic')}${metrics()}</div>`+`
+ <details class="foldout traffic-filter-panel" id="trafficFilterPanel"><summary><span>${icon('layers',17)} Traffic filters <small id="filterModeLabel">${state.filtersEnabled?'On':'Off'}</small></span>${icon('chevron',17)}</summary>
+  <div class="traffic-filter-actions"><button class="btn small ${state.filtersEnabled?'primary':''}" id="filtersToggle" type="button">Filters ${state.filtersEnabled?'on':'off'}</button><button class="btn small" id="filtersReset" type="button">Reset</button></div>
+  <div class="${state.filtersEnabled?'':'filters-disabled'}" id="filtersBody">${controls(false)}</div>
+ </details>
+ <section class="main-chart-panel"><div class="main-chart-head"><div><div id="chartPeriod" class="chart-period">Loading period…</div><h2 id="chartLabel">Estimated flight visits</h2><div id="chartMeta" class="muted tiny">Loading…</div></div>
+ <div class="chart-tools"><button class="btn small ${zoomHistory.length?'':'hidden'}" id="zoomBack" type="button">${icon('chevron',13)} Zoom out</button><button class="btn small" id="zoomReset" type="button">All years</button><button class="btn small hidden" id="monthRankToggle" type="button" aria-controls="monthRankPanel" aria-expanded="false">Graph</button><span class="chart-toggle"><button class="btn small" id="barSwitch" type="button">Bars</button><button class="btn small" id="lineSwitch" type="button">Line</button></span></div></div>
+ <div id="exploreStats" class="compact-stats">${loading()}</div>
+ <div id="exploreChart" class="chart-frame">${loading()}</div>
+ <div id="monthRankPanel" class="month-rank-panel" hidden></div>
+ <div class="chart-foot"><span id="pointCount">—</span><span>Tap a bar or point to see the next level</span></div></section>
+ <details class="foldout" id="breakdownDetails" open><summary><span>${icon('layers',18)} Breakdowns <small>Category · aircraft type · operator</small></span>${icon('chevron',17)}</summary><div class="breakdown-head"><button class="btn small" id="breakdownVizSwitch" type="button">${state.typeViz==='pie'?'Show bars':'Show pies'}</button></div>
+ <div class="grid-three breakdown-grid"><div class="panel"><h3 class="panel-title">Aviation category</h3><div id="categoryDonut">${loading()}</div></div><div class="panel"><h3 class="panel-title">Aircraft types</h3><div id="typeBars">${loading()}</div></div><div class="panel"><select id="operatorScope" class="breakdown-scope" aria-label="Operator breakdown">${opts([['airline','Airlines · commercial'],['operator','Operators · all']],state.operatorScope||'airline')}</select><div id="airlineBars">${loading()}</div></div></div></details>
+ <div class="panel pattern-section"><div class="panel-top"><h3 class="panel-title">Activity calendar</h3></div><div id="heatmapRange" class="muted tiny"></div><div id="heatmap">${loading()}</div></div>
+ <div class="pattern-subgrid"><div class="panel"><h3 class="panel-title">Average by weekday <small class="muted" id="patternFreshness" aria-live="polite">· all time</small></h3><div id="weekdayPattern">${loading()}</div></div><div class="panel"><h3 class="panel-title">Average by hour <small class="muted">· all time</small></h3><div id="hourPattern">${loading()}</div></div></div>`;
+ if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
+ const trafficFilters=patternFilters();
+ restorePatternSnapshot(trafficFilters);
+ const selection=calendarSelection(),calendarKey=calendarSnapshotKey(selection,trafficFilters),savedCalendar=readCalendarSnapshot(calendarKey);
+ if(savedCalendar)renderActivityCalendar(savedCalendar.series,selection,trafficFilters,'· cached · updating');
+ initControls(()=>{if(state.filtersEnabled){followingToday=false;zoomHistory.length=0;renderExplore()}},false);populateFilters();
+ const savedTraffic=restoreTrafficAnalyticsSnapshot(queryArgs());
+ $$('[data-metric]').forEach(b=>b.onclick=()=>{state.metric=b.dataset.metric;persist();renderExplore()});
+ $('#filtersToggle').onclick=()=>{followingToday=false;state.filtersEnabled=!state.filtersEnabled;if(!state.filtersEnabled)resetTimeline();persist();renderExplore();};
+ $('#filtersReset').onclick=()=>{state.filtersEnabled=false;resetTimeline();renderExplore()};
+ $('#lineSwitch').onclick=()=>{state.chart='line';persist();drawCurrentChart()};
+ $('#barSwitch').onclick=()=>{state.chart='bar';persist();drawCurrentChart()};
+ $('#zoomBack').onclick=()=>{followingToday=false;const prev=zoomHistory.pop();if(prev){Object.assign(state,prev);persist();renderExplore()}};
+ $('#zoomReset').onclick=()=>{resetTimeline();renderExplore()};
+ $('#monthRankToggle').onclick=async()=>{
+  const button=$('#monthRankToggle'),panel=$('#monthRankPanel');
+  if(!currentAnalytics||!isFullMonthChart())return;
+  if(!panel.hidden){panel.hidden=true;button.setAttribute('aria-expanded','false');return;}
+  panel.hidden=false;button.setAttribute('aria-expanded','true');
+  panel.innerHTML=loading('Ranking the days…');
+  try{
+   const daily=await api('/api/analytics',queryArgs('day'));
+   if(rid!==renderId||panel.hidden)return;
+   panel.innerHTML=renderMonthRanking(daily.series,daily.metric);
+  }catch(error){
+   if(rid!==renderId||panel.hidden)return;
+   panel.innerHTML='<div class="empty">'+esc(error.message||error)+'</div>';
+  }
+ };
  loadTrafficAnalytics(rid,savedTraffic).finally(()=>{
-  if(rid!==renderId||currentPage!=='explore')return;
-  const calendarPromise=loadActivityCalendar(rid,trafficFilters);
-  calendarPromise.catch(()=>{});
-  fillPatterns(rid,null,calendarPromise).catch(()=>{});
- });
- }catch(e){if(rid!==renderId)return;$('#exploreStats').innerHTML='';$('#exploreChart').innerHTML=safeError(e);}
+   if(rid!==renderId||currentPage!=='explore')return;
+   const calendarPromise=loadActivityCalendar(rid,trafficFilters);
+   calendarPromise.catch(()=>{});
+   fillPatterns(rid,null,calendarPromise).catch(()=>{});
+  });
 }
 function renderWeekBars(series,shortLabels=false){if(!series?.length)return '<div class="empty">No data available.</div>';
  const observed=series.filter(x=>x.samples>0&&x.value!==null);
