@@ -360,6 +360,151 @@ def _peek_cached(key: tuple) -> tuple[float, dict] | None:
         return val
 
 
+TRAFFIC_CACHE_SECONDS = 5 * 60
+_TRAFFIC_CACHE_PATH = Path(os.environ.get(
+    'AIRSPACE_TRAFFIC_CACHE',
+    Path(__file__).resolve().parents[1] / '.airspace-state' / 'traffic-cache.json'))
+_TRAFFIC_CACHE_LOCK = Lock()
+_TRAFFIC_CACHE_LOADED = False
+_TRAFFIC_CACHE_ENTRIES: dict[str, dict] = {}
+_TRAFFIC_REFRESH_LOCK = Lock()
+_TRAFFIC_REFRESHING: set[str] = set()
+
+
+def _load_traffic_cache_locked() -> None:
+    global _TRAFFIC_CACHE_LOADED, _TRAFFIC_CACHE_ENTRIES
+    if _TRAFFIC_CACHE_LOADED:
+        return
+    try:
+        payload = json.loads(_TRAFFIC_CACHE_PATH.read_text(encoding='utf-8'))
+        entries = payload.get('entries', {}) if isinstance(payload, dict) else {}
+        _TRAFFIC_CACHE_ENTRIES = entries if isinstance(entries, dict) else {}
+    except (OSError, ValueError, TypeError):
+        _TRAFFIC_CACHE_ENTRIES = {}
+    _TRAFFIC_CACHE_LOADED = True
+
+
+def _read_traffic_snapshot(key: str) -> tuple[float, dict] | None:
+    if not key:
+        return None
+    with _TRAFFIC_CACHE_LOCK:
+        _load_traffic_cache_locked()
+        entry = _TRAFFIC_CACHE_ENTRIES.get(key)
+        if not isinstance(entry, dict) or not isinstance(entry.get('data'), dict):
+            return None
+        try:
+            return float(entry.get('saved_at', 0)), entry['data']
+        except (TypeError, ValueError):
+            return None
+
+
+def _write_traffic_snapshot(key: str | None, result: dict) -> None:
+    """Atomically persist successful aggregates outside Aerodrome's database."""
+    if not key:
+        return
+    with _TRAFFIC_CACHE_LOCK:
+        _load_traffic_cache_locked()
+        _TRAFFIC_CACHE_ENTRIES[key] = {
+            'saved_at': datetime.now(UTC).timestamp(),
+            'data': result,
+        }
+        if len(_TRAFFIC_CACHE_ENTRIES) > 32:
+            newest = sorted(
+                _TRAFFIC_CACHE_ENTRIES.items(),
+                key=lambda item: float(item[1].get('saved_at', 0)),
+                reverse=True)[:32]
+            _TRAFFIC_CACHE_ENTRIES = dict(newest)
+        temporary = _TRAFFIC_CACHE_PATH.with_name(_TRAFFIC_CACHE_PATH.name + '.tmp')
+        try:
+            _TRAFFIC_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            with temporary.open('w', encoding='utf-8') as stream:
+                json.dump({'version': 1, 'entries': _TRAFFIC_CACHE_ENTRIES},
+                          stream, ensure_ascii=False, separators=(',', ':'))
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, _TRAFFIC_CACHE_PATH)
+        except (OSError, TypeError, ValueError):
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _traffic_snapshot_key(kind: str, args: dict[str, str], preset: str,
+                          metric: str, group: str | None,
+                          filters: dict[str, str],
+                          excluded: frozenset[str] = frozenset()) -> str | None:
+    """Stable key for the normal unfiltered Traffic view, including rolling ranges."""
+    if any(filters.get(name, 'all') != 'all'
+           for name in ('category', 'type', 'airline', 'icao')):
+        return None
+    if kind == 'patterns':
+        if preset != 'all':
+            return None
+        window = ['all']
+    elif preset == 'rolling':
+        window = ['rolling', str(args.get('amount', '7')),
+                  str(args.get('unit', 'days'))]
+    elif preset == 'custom':
+        window = ['custom', str(args.get('start', '')), str(args.get('end', ''))]
+    else:
+        window = [preset]
+    identity = {
+        'database': str(Path(db_path()).expanduser()),
+        'kind': kind,
+        'window': window,
+        'metric': metric,
+        'bucket': group,
+        'excluded': sorted(excluded) if kind == 'patterns' else [],
+    }
+    return json.dumps(identity, sort_keys=True, separators=(',', ':'))
+
+
+def _refresh_analytics_snapshot(key: str, args: dict[str, str]) -> bool:
+    start, end, preset = resolve_period(args)
+    metric = args.get('metric', 'flights')
+    group = args.get('bucket', 'auto')
+    if group == 'auto':
+        group = auto_group(start, end)
+    filters = validate_filters(args)
+    if not _DB_SEM.acquire(blocking=False):
+        return False
+    try:
+        result = _analyze_uncached(start, end, preset, metric, group, filters)
+        aligned_key = (start//60, end//60, preset, metric, group,
+                       tuple(sorted(filters.items())), os.environ.get('AIRSPACE_DB', ''))
+        _put_cached(aligned_key, result)
+        _write_traffic_snapshot(key, result)
+        return True
+    finally:
+        _DB_SEM.release()
+
+
+def _schedule_analytics_refresh(key: str, args: dict[str, str]) -> None:
+    with _TRAFFIC_REFRESH_LOCK:
+        if key in _TRAFFIC_REFRESHING:
+            return
+        _TRAFFIC_REFRESHING.add(key)
+
+    def worker():
+        try:
+            sleep(1)
+            _refresh_analytics_snapshot(key, args)
+        except Exception:
+            # A failed refresh never replaces the last successful snapshot.
+            pass
+        finally:
+            with _TRAFFIC_REFRESH_LOCK:
+                _TRAFFIC_REFRESHING.discard(key)
+
+    from threading import Thread
+    try:
+        Thread(target=worker, name='traffic-analytics-cache-refresh', daemon=True).start()
+    except Exception:
+        with _TRAFFIC_REFRESH_LOCK:
+            _TRAFFIC_REFRESHING.discard(key)
+
+
 def minute_samples_by_utc_hour(start: int, end: int) -> dict[int, int]:
     """Available Aerodrome concurrency samples, not a guaranteed uptime log.
 
@@ -474,6 +619,16 @@ def analyze(args: dict[str, str]) -> dict[str, Any]:
     cached = _take_cached(aligned_key)
     if cached is not None:
         return cached
+    snapshot_key = _traffic_snapshot_key(
+        'analytics', args, preset, metric, group, flt)
+    if snapshot_key:
+        saved = _read_traffic_snapshot(snapshot_key)
+        if saved:
+            saved_at, snapshot = saved
+            if datetime.now(UTC).timestamp() - saved_at < TRAFFIC_CACHE_SECONDS:
+                return snapshot
+            _schedule_analytics_refresh(snapshot_key, dict(args))
+            return {**snapshot, '_cache_stale': True, '_cache_saved_at': saved_at}
     # Wait behind the one-at-a-time read queue (including startup cache warm-up)
     # rather than failing quickly while another safe, read-only query is active.
     if not _DB_SEM.acquire(timeout=15.0):
@@ -481,6 +636,7 @@ def analyze(args: dict[str, str]) -> dict[str, Any]:
     try:
         result = _analyze_uncached(start, end, preset, metric, group, flt)
         _put_cached(aligned_key, result)
+        _write_traffic_snapshot(snapshot_key, result)
         return result
     finally:
         _DB_SEM.release()
@@ -1036,14 +1192,22 @@ def patterns(args:dict[str,str]) -> dict:
     # available across clock-boundary changes while its replacement is built.
     key=('patterns',start//60,0 if all_time else end//60,metric,
          tuple(sorted(filters.items())),tuple(sorted(excluded)))
+    persistent_key = _traffic_snapshot_key(
+        'patterns', args, preset, metric, None, filters, excluded)
     if all_time:
         cached=_peek_cached(key)
-        if cached:
-            created,result=cached
-            if monotonic()-created < ALL_TIME_PATTERN_CACHE_SECONDS:
+        if cached and monotonic()-cached[0] < ALL_TIME_PATTERN_CACHE_SECONDS:
+            return cached[1]
+        saved = _read_traffic_snapshot(persistent_key) if persistent_key else None
+        if saved:
+            saved_at,result=saved
+            if datetime.now(UTC).timestamp()-saved_at < ALL_TIME_PATTERN_CACHE_SECONDS:
                 return result
             _schedule_pattern_refresh(key,start,end,metric,filters,excluded)
-            return {**result,'_cache_stale':True}
+            return {**result,'_cache_stale':True,'_cache_saved_at':saved_at}
+        if cached:
+            _schedule_pattern_refresh(key,start,end,metric,filters,excluded)
+            return {**cached[1],'_cache_stale':True}
     else:
         cached=_take_cached(key)
         if cached:return cached
@@ -1058,6 +1222,7 @@ def patterns(args:dict[str,str]) -> dict:
         if cached:return cached
         result=_patterns_uncached(start,end,metric,filters,excluded)
         _put_cached(key,result)
+        _write_traffic_snapshot(persistent_key,result)
         return result
     finally:
         _DB_SEM.release()
@@ -1071,6 +1236,9 @@ def _refresh_pattern_cache(key,start,end,metric,filters,excluded) -> bool:
     """Refresh in short read slots so foreground analytics keep priority."""
     result=_patterns_uncached(start,end,metric,filters,excluded,background=True)
     _put_cached(key,result)
+    persistent_key = _traffic_snapshot_key(
+        'patterns', {'period':'all'}, 'all', metric, None, filters, excluded)
+    _write_traffic_snapshot(persistent_key,result)
     return True
 
 
@@ -1113,11 +1281,43 @@ def _schedule_default_pattern_refresh() -> None:
     key=('patterns',start//60,0,'flights',tuple(sorted(filters.items())),tuple(sorted(excluded)))
     _schedule_pattern_refresh(key,start,end,'flights',filters,excluded)
 
-def start_warmup() -> None:
-    """Warm default all-time patterns without delaying server startup.
+def _warm_default_traffic_snapshots() -> None:
+    """Pre-warm the unfiltered chart, current-month calendar and all-time patterns."""
+    now = datetime.now(UK)
+    month_start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    if month_start.month == 12:
+        next_month = month_start.replace(year=month_start.year + 1, month=1)
+    else:
+        next_month = month_start.replace(month=month_start.month + 1)
+    pad = lambda value: str(value).zfill(2)
+    calendar_args = {
+        'period': 'custom',
+        'start': f'{month_start.year}-{pad(month_start.month)}-01T00:00',
+        'end': f'{next_month.year}-{pad(next_month.month)}-01T00:00',
+        'metric': 'flights',
+        'bucket': 'day',
+    }
+    for args in (
+        {'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'},
+        calendar_args,
+    ):
+        try:
+            analyze(args)
+        except Exception:
+            # Keep the last complete disk snapshot if Aerodrome is busy or a
+            # bounded query times out. The next cycle retries automatically.
+            pass
+    try:
+        _schedule_default_pattern_refresh()
+    except Exception:
+        pass
 
-    Only the aggregate result is cached in memory; Aerodrome remains read-only
-    and no raw observations are copied into another store.
+
+def start_warmup() -> None:
+    """Refresh persistent default Traffic snapshots every five minutes.
+
+    Snapshots live in Airspace Analytics' own state directory. Aerodrome is
+    always opened read-only; only completed aggregates are written locally.
     """
     global _WARMUP_STARTED
     with _WARMUP_LOCK:
@@ -1127,14 +1327,12 @@ def start_warmup() -> None:
 
     def worker():
         sleep(8)
-        try:
-            _schedule_default_pattern_refresh()
-        except Exception:
-            # Warm-up is best-effort and must never prevent the server starting.
-            pass
+        while True:
+            _warm_default_traffic_snapshots()
+            sleep(TRAFFIC_CACHE_SECONDS)
 
     from threading import Thread
-    Thread(target=worker,name='traffic-pattern-cache-warmup',daemon=True).start()
+    Thread(target=worker,name='traffic-cache-warmup',daemon=True).start()
 
 
 def _iter_pattern_rows(sql, params, from_hour, until_hour, *, background=False):
