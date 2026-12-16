@@ -322,18 +322,19 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         actual=data._patterns_uncached(start,end,'aircraft',filters,excluded,background=True)
         self.assertEqual(actual,expected)
 
-    def test_pattern_warmup_runs_after_startup_delay(self):
+    def test_traffic_warmup_runs_after_startup_delay_and_repeats_every_five_minutes(self):
         data._WARMUP_STARTED=False
         try:
-            with patch.object(data,'sleep') as wait, \
+            with patch.object(data,'sleep',side_effect=[None,RuntimeError('stop loop')]) as wait, \
                  patch('threading.Thread') as thread, \
-                 patch.object(data,'_schedule_default_pattern_refresh') as refresh:
+                 patch.object(data,'_warm_default_traffic_snapshots') as warm:
                 data.start_warmup()
                 worker=thread.call_args.kwargs['target']
-                worker()
-            wait.assert_called_once_with(8)
-            refresh.assert_called_once()
-            self.assertEqual(data.ALL_TIME_PATTERN_CACHE_SECONDS,300)
+                with self.assertRaises(RuntimeError):
+                    worker()
+            self.assertEqual([call.args[0] for call in wait.call_args_list],[8,300])
+            warm.assert_called_once()
+            self.assertEqual(data.TRAFFIC_CACHE_SECONDS,300)
         finally:
             data._WARMUP_STARTED=False
 
