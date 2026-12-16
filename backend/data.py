@@ -400,6 +400,7 @@ def _read_traffic_snapshot(key: str) -> tuple[float, dict] | None:
 
 def _write_traffic_snapshot(key: str | None, result: dict) -> None:
     """Atomically persist successful aggregates outside Aerodrome's database."""
+    global _TRAFFIC_CACHE_ENTRIES
     if not key:
         return
     with _TRAFFIC_CACHE_LOCK:
