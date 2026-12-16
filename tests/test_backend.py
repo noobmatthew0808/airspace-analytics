@@ -263,7 +263,8 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         snapshot={'weekday':[{'key':'0','value':12.5}],'hourly':[]}
         data._CACHE[key]=(data.monotonic()-data.ALL_TIME_PATTERN_CACHE_SECONDS-1,snapshot)
         try:
-            with patch.object(data,'_schedule_pattern_refresh') as refresh:
+            with patch.object(data,'_read_traffic_snapshot',return_value=None), \
+                 patch.object(data,'_schedule_pattern_refresh') as refresh:
                 result=data.patterns(args)
             self.assertTrue(result['_cache_stale'])
             self.assertEqual(result['weekday'],snapshot['weekday'])
