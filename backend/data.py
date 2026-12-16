@@ -1,7 +1,8 @@
 """Read-only Aerodrome analytics engine.
 
-All observation history lives in Aerodrome. No duplication or writes are made to
-its database. Rows are aggregated in memory with bounded, short-lived caching.
+All observation history remains in Aerodrome, which is never modified. The
+website may persist completed aggregate Traffic snapshots in its own state
+directory; raw observations are never copied into that cache.
 """
 from __future__ import annotations
 
