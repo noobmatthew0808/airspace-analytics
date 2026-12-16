@@ -1031,10 +1031,12 @@ async function loadActivityCalendar(rid,filters){
    }
   }
   if(rid!==renderId||request!==activityCalendarRequestId)return;
+  const stale=response._cache_stale===true;
   const fresh={series:Array.isArray(response.series)?response.series:[]};
-  try{localStorage.setItem(cacheKey,JSON.stringify({...fresh,savedAt:Date.now()}))}catch{}
-  renderActivityCalendar(fresh.series,selection,filters,'· live');
-  scheduleActivityCalendarRefresh(rid,filters);
+  if(!stale)try{localStorage.setItem(cacheKey,JSON.stringify({...fresh,savedAt:Date.now()}))}catch{}
+  if(stale&&saved)renderActivityCalendar(saved.series,selection,filters,'· cached · updating');
+  else renderActivityCalendar(fresh.series,selection,filters,stale?'· cached · updating':'· live');
+  scheduleActivityCalendarRefresh(rid,filters,stale?30000:calendarRefreshInterval);
   return response;
  }catch(error){
   if(rid===renderId&&request===activityCalendarRequestId&&currentPage==='explore'){
@@ -1073,6 +1075,19 @@ function latestSelection(a,scope){
 const patternSnapshotPrefix='airspace-analytics-patterns-cache-v1:';
 const patternRefreshInterval=300000;
 let patternsRequestId=0,patternRefreshTimer=0;
+const trafficSnapshotPrefix='airspace-analytics-traffic-cache-v1:';
+const analyticsRefreshInterval=300000;
+let analyticsRefreshTimer=0,analyticsRequestId=0;
+function trafficSnapshotKey(args){
+ const key={period:args.period,metric:args.metric,bucket:args.bucket,amount:args.amount,unit:args.unit,start:args.start,end:args.end};
+ return trafficSnapshotPrefix+encodeURIComponent(JSON.stringify(key));
+}
+function readTrafficSnapshot(key){
+ try{const value=JSON.parse(localStorage.getItem(key));return value&&value.data&&Array.isArray(value.data.series)?value:null}catch{return null}
+}
+function saveTrafficSnapshot(key,data,savedAt=Date.now()){
+ try{localStorage.setItem(key,JSON.stringify({savedAt,data}))}catch{}
+}
 function patternFilters(){return {metric:state.metric,category:state.filtersEnabled?state.category:'all',type:state.filtersEnabled?state.type:'all',airline:state.filtersEnabled?state.airline:'all',icao:state.filtersEnabled?state.icao:'all'}}
 function patternSnapshotKey(filters,excluded){return patternSnapshotPrefix+encodeURIComponent(JSON.stringify({filters,excluded}))}
 function readPatternSnapshot(key){try{const value=JSON.parse(localStorage.getItem(key));return value&&Array.isArray(value.weekday)&&Array.isArray(value.hourly)?value:null}catch{return null}}
@@ -1121,16 +1136,83 @@ async function fillPatterns(rid,a,calendarPromise){
  };
  const renderCalendar=()=>calendarPromise;
  if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
- const results=await Promise.allSettled([renderStats(),renderCalendar()]);
+ // Keep the first uncached load serial against SQLite; a failed calendar
+ // request must not prevent the weekday/hour request from being attempted.
+ const calendarResult=await Promise.allSettled([renderCalendar()]);
+ const statsResult=await Promise.allSettled([renderStats()]);
  if(rid!==renderId||run!==patternsRequestId)return;
- if(results[0].status==='rejected'){
-  for(const id of ['weekdayPattern','hourPattern']){const el=$('#'+id);if(el)el.innerHTML=safeError(results[0].reason);}
+ if(statsResult[0].status==='rejected'){
+  for(const id of ['weekdayPattern','hourPattern']){const el=$('#'+id);if(el)el.innerHTML=safeError(statsResult[0].reason);}
  }
- if(results[1].status==='rejected'){
-  const el=$('#heatmap');if(el)el.innerHTML=safeError(results[1].reason);
+ if(calendarResult[0].status==='rejected'){
+  const el=$('#heatmap');if(el)el.innerHTML=safeError(calendarResult[0].reason);
  }
 }
-async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyFilterState();activityCalendarMode='calendar';if(activityCalendarRefreshTimer){clearTimeout(activityCalendarRefreshTimer);activityCalendarRefreshTimer=0}
+function renderTrafficAnalytics(a){
+ currentAnalytics=a;fillFilterOptions(a);
+ $('#exploreStats').innerHTML='<div class="mini-stat"><span>Period total</span><strong>'+fmt(a.total)+'</strong></div><div class="mini-stat"><span>'+esc(a.aggregation_label)+'</span><strong>'+fmt(a.average,2)+'</strong></div><div class="mini-stat"><span>Peak interval</span><strong>'+fmt(a.peak,2)+'</strong></div><div class="mini-stat"><span>Unique aircraft</span><strong>'+fmt(a.unique_aircraft)+'</strong></div>';
+ $('#chartLabel').textContent={flights:'Estimated flight visits',aircraft:'Unique aircraft',observations:'Recorded observations'}[a.metric];
+ $('#chartPeriod').textContent=periodHeading(a);
+ $('#chartMeta').textContent='Grouped by '+(a.bucket==='hour'?'hour':a.bucket==='day'?'day':a.bucket==='week'?'week':a.bucket==='month'?'month':'year')+(a._cache_stale===true?' · cached · updating':'');
+ $('#pointCount').textContent=todayChartSeries(a).length+' intervals';
+ $('#monthRankToggle').classList.toggle('hidden',!(a.bucket==='week'&&isFullMonthChart()));
+ drawCurrentChart();
+ function showBreakdowns(){
+  const pie=state.typeViz==='pie';
+  $('#categoryDonut').innerHTML=pie?donut(a.breakdowns.category):breakdownList(a.breakdowns.category,'category','aqua');
+  $('#typeBars').innerHTML=pie?donut(a.breakdowns.type):breakdownList(a.breakdowns.type,'type','blue');
+  const op=a.breakdowns[state.operatorScope||'airline']||a.breakdowns.airline;
+  $('#airlineBars').innerHTML=pie?donut(op):breakdownList(op,'airline','pink');
+  $('#breakdownVizSwitch').textContent=pie?'Show bars':'Show pies';bindBreakdowns();
+ }
+ $('#breakdownVizSwitch').onclick=()=>{state.typeViz=state.typeViz==='pie'?'bars':'pie';persist();showBreakdowns()};
+ $('#operatorScope').onchange=()=>{state.operatorScope=$('#operatorScope').value;persist();showBreakdowns()};
+ showBreakdowns();
+}
+function scheduleAnalyticsRefresh(rid,delay){
+ if(analyticsRefreshTimer)clearTimeout(analyticsRefreshTimer);
+ analyticsRefreshTimer=setTimeout(()=>{
+  analyticsRefreshTimer=0;
+  if(rid===renderId&&currentPage==='explore')loadTrafficAnalytics(rid).catch(()=>{});
+ },delay);
+}
+function restoreTrafficAnalyticsSnapshot(args){
+ if(state.filtersEnabled)return null;
+ const saved=readTrafficSnapshot(trafficSnapshotKey(args));
+ if(saved)renderTrafficAnalytics({...saved.data,_cache_stale:true});
+ return saved;
+}
+async function loadTrafficAnalytics(rid,saved){
+ const run=++analyticsRequestId;
+ if(analyticsRefreshTimer){clearTimeout(analyticsRefreshTimer);analyticsRefreshTimer=0}
+ try{
+  const a=await api('/api/analytics',queryArgs());
+  if(rid!==renderId||run!==analyticsRequestId)return;
+  const serverSavedAt=Number(a._cache_saved_at||0)*1000;
+  if(a._cache_stale===true&&saved&&saved.savedAt>serverSavedAt){
+   scheduleAnalyticsRefresh(rid,30000);
+   return;
+  }
+  renderTrafficAnalytics(a);
+  if(!state.filtersEnabled){
+   const key=trafficSnapshotKey(queryArgs());
+   if(a._cache_stale!==true)saveTrafficSnapshot(key,a);
+   else if(!saved)saveTrafficSnapshot(key,a,serverSavedAt||Date.now());
+  }
+  scheduleAnalyticsRefresh(rid,a._cache_stale===true?30000:analyticsRefreshInterval);
+ }catch(error){
+  if(rid!==renderId||run!==analyticsRequestId)return;
+  if(!currentAnalytics){
+   $('#exploreStats').innerHTML='';
+   $('#exploreChart').innerHTML=safeError(error);
+  }else{
+   const meta=$('#chartMeta');
+   if(meta&&!meta.textContent.includes('cached'))meta.textContent+=' · cached · retrying';
+  }
+  scheduleAnalyticsRefresh(rid,30000);
+ }
+}
+async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyFilterState();activityCalendarMode='calendar';if(analyticsRefreshTimer){clearTimeout(analyticsRefreshTimer);analyticsRefreshTimer=0}if(activityCalendarRefreshTimer){clearTimeout(activityCalendarRefreshTimer);activityCalendarRefreshTimer=0}
  $('#page').innerHTML=`<div class="traffic-page-title">${title('','Traffic')}${metrics()}</div>`+`
  <details class="foldout traffic-filter-panel" id="trafficFilterPanel"><summary><span>${icon('layers',17)} Traffic filters <small id="filterModeLabel">${state.filtersEnabled?'On':'Off'}</small></span>${icon('chevron',17)}</summary>
   <div class="traffic-filter-actions"><button class="btn small ${state.filtersEnabled?'primary':''}" id="filtersToggle" type="button">Filters ${state.filtersEnabled?'on':'off'}</button><button class="btn small" id="filtersReset" type="button">Reset</button></div>
@@ -1147,9 +1229,12 @@ async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyF
  <div class="panel pattern-section"><div class="panel-top"><h3 class="panel-title">Activity calendar</h3></div><div id="heatmapRange" class="muted tiny"></div><div id="heatmap">${loading()}</div></div>
  <div class="pattern-subgrid"><div class="panel"><h3 class="panel-title">Average by weekday <small class="muted" id="patternFreshness" aria-live="polite">· all time</small></h3><div id="weekdayPattern">${loading()}</div></div><div class="panel"><h3 class="panel-title">Average by hour <small class="muted">· all time</small></h3><div id="hourPattern">${loading()}</div></div></div>`;
  if(patternRefreshTimer){clearTimeout(patternRefreshTimer);patternRefreshTimer=0}
- restorePatternSnapshot(patternFilters());
+ const trafficFilters=patternFilters();
+ restorePatternSnapshot(trafficFilters);
+ const selection=calendarSelection(),calendarKey=calendarSnapshotKey(selection,trafficFilters),savedCalendar=readCalendarSnapshot(calendarKey);
+ if(savedCalendar)renderActivityCalendar(savedCalendar.series,selection,trafficFilters,'· cached · updating');
  initControls(()=>{if(state.filtersEnabled){followingToday=false;zoomHistory.length=0;renderExplore()}},false);populateFilters();
- const calendarPromise=loadActivityCalendar(rid,patternFilters());calendarPromise.catch(()=>{});
+ const savedTraffic=restoreTrafficAnalyticsSnapshot(queryArgs());
  $$('[data-metric]').forEach(b=>b.onclick=()=>{state.metric=b.dataset.metric;persist();renderExplore()});
  $('#filtersToggle').onclick=()=>{followingToday=false;state.filtersEnabled=!state.filtersEnabled;if(!state.filtersEnabled)resetTimeline();persist();renderExplore();};
  $('#filtersReset').onclick=()=>{state.filtersEnabled=false;resetTimeline();renderExplore()};
@@ -1172,28 +1257,12 @@ async function renderExplore(){const rid=++renderId;currentAnalytics=null;applyF
    panel.innerHTML='<div class="empty">'+esc(error.message||error)+'</div>';
   }
  };
- try{
-  const a=await api('/api/analytics',queryArgs());if(rid!==renderId)return;
-  currentAnalytics=a;fillFilterOptions(a);
-  $('#exploreStats').innerHTML=`<div class="mini-stat"><span>Period total</span><strong>${fmt(a.total)}</strong></div><div class="mini-stat"><span>${esc(a.aggregation_label)}</span><strong>${fmt(a.average,2)}</strong></div><div class="mini-stat"><span>Peak interval</span><strong>${fmt(a.peak,2)}</strong></div><div class="mini-stat"><span>Unique aircraft</span><strong>${fmt(a.unique_aircraft)}</strong></div>`;
-  $('#chartLabel').textContent={flights:'Estimated flight visits',aircraft:'Unique aircraft',observations:'Recorded observations'}[a.metric];
-  $('#chartPeriod').textContent=periodHeading(a);
-  $('#chartMeta').textContent=`Grouped by ${a.bucket==='hour'?'hour':a.bucket==='day'?'day':a.bucket==='week'?'week':a.bucket==='month'?'month':'year'}`;
-  $('#pointCount').textContent=`${todayChartSeries(a).length} intervals`;
-  $('#monthRankToggle').classList.toggle('hidden',!(a.bucket==='week'&&isFullMonthChart()));
-  drawCurrentChart();
-  function showBreakdowns(){
-   const pie=state.typeViz==='pie';
-   $('#categoryDonut').innerHTML=pie?donut(a.breakdowns.category):breakdownList(a.breakdowns.category,'category','aqua');
-   $('#typeBars').innerHTML=pie?donut(a.breakdowns.type):breakdownList(a.breakdowns.type,'type','blue');
-   const op=a.breakdowns[state.operatorScope||'airline']||a.breakdowns.airline;
-   $('#airlineBars').innerHTML=pie?donut(op):breakdownList(op,'airline','pink');
-   $('#breakdownVizSwitch').textContent=pie?'Show bars':'Show pies';bindBreakdowns();
-  }
-  $('#breakdownVizSwitch').onclick=()=>{state.typeViz=state.typeViz==='pie'?'bars':'pie';persist();showBreakdowns()};
-  $('#operatorScope').onchange=()=>{state.operatorScope=$('#operatorScope').value;persist();showBreakdowns()};showBreakdowns();
-  fillPatterns(rid,a,calendarPromise);
- }catch(e){if(rid!==renderId)return;$('#exploreStats').innerHTML='';$('#exploreChart').innerHTML=safeError(e);}
+ loadTrafficAnalytics(rid,savedTraffic).finally(()=>{
+   if(rid!==renderId||currentPage!=='explore')return;
+   const calendarPromise=loadActivityCalendar(rid,trafficFilters);
+   calendarPromise.catch(()=>{});
+   fillPatterns(rid,null,calendarPromise).catch(()=>{});
+  });
 }
 function renderWeekBars(series,shortLabels=false){if(!series?.length)return '<div class="empty">No data available.</div>';
  const observed=series.filter(x=>x.samples>0&&x.value!==null);
