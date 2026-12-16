@@ -347,4 +347,102 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         data._WARMUP_STARTED=False
 
 
+    def test_traffic_snapshot_is_persisted_and_reloaded(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path=Path(folder)/'traffic-cache.json'
+            payload={'total':42,'series':[{'key':'2026-12-01','value':42}]}
+            try:
+                with patch.object(data,'_TRAFFIC_CACHE_PATH',cache_path):
+                    data._TRAFFIC_CACHE_LOADED=False
+                    data._TRAFFIC_CACHE_ENTRIES={}
+                    data._write_traffic_snapshot('normal-view',payload)
+                    self.assertTrue(cache_path.is_file())
+                    data._TRAFFIC_CACHE_LOADED=False
+                    data._TRAFFIC_CACHE_ENTRIES={}
+                    saved=data._read_traffic_snapshot('normal-view')
+                    self.assertIsNotNone(saved)
+                    self.assertEqual(saved[1],payload)
+                    self.assertTrue(saved[0]>0)
+            finally:
+                data._TRAFFIC_CACHE_LOADED=False
+                data._TRAFFIC_CACHE_ENTRIES={}
+
+    def test_traffic_snapshot_keys_are_stable_for_rolling_windows_and_skip_filters(self):
+        args={'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'}
+        filters=data.validate_filters({})
+        first=data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filters)
+        shifted={**args,'start':'','end':''}
+        second=data._traffic_snapshot_key('analytics',shifted,'rolling','flights','day',filters)
+        self.assertEqual(first,second)
+        filtered={**filters,'category':'military'}
+        self.assertIsNone(data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filtered))
+
+    def test_stale_traffic_snapshot_is_served_and_refresh_is_scheduled(self):
+        args={'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'}
+        filters=data.validate_filters(args)
+        key=data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filters)
+        snapshot={'total':9,'series':[{'key':'old','value':9}],'breakdowns':{}}
+        stale_at=datetime.now(timezone.utc).timestamp()-data.TRAFFIC_CACHE_SECONDS-1
+        data._CACHE.clear()
+        with patch.object(data,'resolve_period',return_value=(100,200,'rolling')), \
+             patch.object(data,'_take_cached',return_value=None), \
+             patch.object(data,'_read_traffic_snapshot',return_value=(stale_at,snapshot)), \
+             patch.object(data,'_schedule_analytics_refresh') as refresh:
+            result=data.analyze(args)
+        self.assertTrue(result['_cache_stale'])
+        self.assertEqual(result['total'],9)
+        refresh.assert_called_once_with(key,args)
+
+    def test_background_analytics_refresh_replaces_snapshot_on_success(self):
+        args={'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'}
+        filters=data.validate_filters(args)
+        key=data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filters)
+        fresh={'total':14,'series':[{'key':'new','value':14}]}
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path=Path(folder)/'traffic-cache.json'
+            try:
+                with patch.object(data,'_TRAFFIC_CACHE_PATH',cache_path), \
+                     patch.object(data,'resolve_period',return_value=(100,200,'rolling')), \
+                     patch.object(data,'_analyze_uncached',return_value=fresh):
+                    data._TRAFFIC_CACHE_LOADED=False
+                    data._TRAFFIC_CACHE_ENTRIES={}
+                    self.assertTrue(data._refresh_analytics_snapshot(key,args))
+                    self.assertEqual(data._read_traffic_snapshot(key)[1],fresh)
+            finally:
+                data._TRAFFIC_CACHE_LOADED=False
+                data._TRAFFIC_CACHE_ENTRIES={}
+
+    def test_failed_background_analytics_refresh_preserves_last_good_snapshot(self):
+        args={'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'}
+        filters=data.validate_filters(args)
+        key=data._traffic_snapshot_key('analytics',args,'rolling','flights','day',filters)
+        old={'total':8,'series':[{'key':'old','value':8}]}
+        with tempfile.TemporaryDirectory() as folder:
+            cache_path=Path(folder)/'traffic-cache.json'
+            try:
+                with patch.object(data,'_TRAFFIC_CACHE_PATH',cache_path):
+                    data._TRAFFIC_CACHE_LOADED=False
+                    data._TRAFFIC_CACHE_ENTRIES={}
+                    data._write_traffic_snapshot(key,old)
+                    with patch.object(data,'resolve_period',return_value=(100,200,'rolling')), \
+                         patch.object(data,'_analyze_uncached',side_effect=data.DataError('temporary timeout')):
+                        with self.assertRaises(data.DataError):
+                            data._refresh_analytics_snapshot(key,args)
+                    self.assertEqual(data._read_traffic_snapshot(key)[1],old)
+            finally:
+                data._TRAFFIC_CACHE_LOADED=False
+                data._TRAFFIC_CACHE_ENTRIES={}
+
+    def test_default_traffic_warmup_includes_chart_and_calendar(self):
+        with patch.object(data,'analyze') as analyze, \
+             patch.object(data,'_schedule_default_pattern_refresh') as patterns:
+            data._warm_default_traffic_snapshots()
+        self.assertEqual(analyze.call_count,2)
+        self.assertEqual(analyze.call_args_list[0].args[0],
+                         {'period':'rolling','amount':'7','unit':'days','metric':'flights','bucket':'auto'})
+        self.assertEqual(analyze.call_args_list[1].args[0]['bucket'],'day')
+        patterns.assert_called_once()
+
+
+
 if __name__=='__main__':unittest.main()
