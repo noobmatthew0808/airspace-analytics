@@ -16,10 +16,17 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         cls.db=Path(cls.tmp.name)/'fictional.db'
         cls.count=seed(cls.db,60)
         os.environ['AIRSPACE_DB']=str(cls.db)
+        cls.cache_patch=patch.object(data,'_TRAFFIC_CACHE_PATH',Path(cls.tmp.name)/'traffic-cache.json')
+        cls.cache_patch.start()
+        data._TRAFFIC_CACHE_LOADED=False
+        data._TRAFFIC_CACHE_ENTRIES={}
 
     @classmethod
     def tearDownClass(cls):
         os.environ.pop('AIRSPACE_DB',None)
+        cls.cache_patch.stop()
+        data._TRAFFIC_CACHE_LOADED=False
+        data._TRAFFIC_CACHE_ENTRIES={}
         cls.tmp.cleanup()
 
     def test_identify_extra_real_world_commercial_airlines(self):
@@ -385,7 +392,7 @@ class TestReadOnlyAnalytics(unittest.TestCase):
         snapshot={'total':9,'series':[{'key':'old','value':9}],'breakdowns':{}}
         stale_at=datetime.now(timezone.utc).timestamp()-data.TRAFFIC_CACHE_SECONDS-1
         data._CACHE.clear()
-        with patch.object(data,'resolve_period',return_value=(100,200,'rolling')), \
+        with patch.object(data,'resolve_period',return_value=(100,100+7*86400,'rolling')), \
              patch.object(data,'_take_cached',return_value=None), \
              patch.object(data,'_read_traffic_snapshot',return_value=(stale_at,snapshot)), \
              patch.object(data,'_schedule_analytics_refresh') as refresh:
