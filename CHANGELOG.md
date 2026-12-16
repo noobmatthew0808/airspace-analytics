@@ -1,3 +1,11 @@
+# v1.10.84 — Persist Traffic snapshots and keep last-good data visible
+
+- Save successful, unfiltered Traffic chart, current-month calendar, and all-time weekday/hour aggregates in an atomic JSON snapshot under the website's `.airspace-state` directory. Aerodrome remains read-only; only completed aggregates are persisted.
+- Serve the last successful aggregate immediately when a refreshed query is running or fails. Keep the prior snapshot on disk unless its complete replacement succeeds, and retain it across website and machine restarts.
+- Warm the normal seven-day chart and current-month calendar after startup, then revalidate the default Traffic data every five minutes. Stale browser views retry sooner until the replacement is ready.
+- Restore the main chart from browser storage immediately, preserve newer browser calendar data when the server response is stale, and keep calendar/weekday/hour loading independent of main-chart success.
+- Persist no filter-specific combinations and make no changes to other pages, services, feeders, or the Aerodrome database. Add regression tests for disk persistence, stale responses, failed refresh retention, and Traffic loading order.
+
 # v1.10.83 — Correct AeroDataBox flight status URL
 
 - Place the local flight date in the required single-day status path and keep departure role and live location as query options.
